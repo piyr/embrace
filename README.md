@@ -1,19 +1,185 @@
-# Embrace
+# CloseEmbrace
 
-[Embrace](https://www.ricciadams.com/projects/embrace) is a music player designed for the unique challenges of DJing social dance events. It focuses on playing back a single set list without audio glitches or accidental interruptions.
+CloseEmbrace is a fork of [Embrace](https://github.com/iccir/Embrace), Ricci Adams's macOS
+music player for social dance DJs, adapted for DJing Argentine tango. Upstream Embrace is
+feature-complete and closed to contributions, so the changes live here.
 
-## Philosophy
+Everything Embrace does is still here: one set list, gapless playback with an automatic gap
+between tracks, loudness matching, an effects chain and AppleScript hooks. This page describes
+only what is different.
 
-Audio programming is hard. macOS audio programming is harder (usually due to sparse documentation). This repository is publicly-viewable in the hopes that its source code can help others.
+## At a glance
 
-Embrace is feature-complete and closed to outside contributions.
+| | Embrace | CloseEmbrace |
+|---|---|---|
+| Playback speed | Fixed | Per track, pitch preserved, ±3% in 0.5% steps |
+| Cortinas | Ordinary tracks | Auto-fade after a set interval, effects bypassed, one-click cancel |
+| Stopping | Immediate | Five-second fade on the second click, immediate on a double-click |
+| Auto gap | Counts the outgoing track's trailing silence toward the gap | Trims trailing silence and measures the gap from the next track alone |
+| Playlists | Drag and drop | Also openable from other apps, with a directive that sets a track's speed |
+| Scripting | `metadata available`, `current track changed` | Adds a `setlist changed` event and a `bypasses effects` track property |
+| Track list | Labels on the right edge | Solarized labels on the left edge, album artist first, speed in the duration column |
+| Recovery | Reset on stop | Controls > Rebuild Audio Engine |
 
-If you are struggling with an audio or DSP concept, you can contact me via my [contact form](https://www.ricciadams.com) and I can try to point you in the right direction.
+## Per-track playback speed
+
+Tango DJs sometimes nudge a track's tempo. CloseEmbrace adds a pitch-preserving time-stretch
+stage (Apple's `AUNewTimePitch`) to the audio graph, so speed can move up to 3% either way
+without changing pitch.
+
+- Each track carries its own speed, saved with the setlist. A track starts at its speed, and a
+  live adjustment while it plays is written back, so the next time it plays it starts where you
+  left it.
+- A **Speed** submenu on the track context menu and the gear menu offers +3.0% to −3.0% in 0.5%
+  steps, plus Normal. It works on a multiple selection.
+- Controls menu: **Increase Speed** (⌘J), **Slow Down** (⌘K), **Reset Speed** (⌘0). They act on
+  the setlist selection, so tracks can be set up before they play, and fall back to the playing
+  track when nothing is selected. Live changes ramp over three seconds.
+- The duration column shows the offset, for example `3:05 (+1.5%)`. The playing track shows the
+  rate actually in effect.
+- At exactly normal speed the time-stretch unit is bit-transparent, so unadjusted tracks pass
+  through untouched.
+
+## Cortinas
+
+A cortina is the short non-tango cut between tandas. CloseEmbrace treats tracks whose genre is
+`Cortina` specially.
+
+- **Auto-fade.** When a cortina starts, a timer arms. When it fires, the cortina fades out over
+  five seconds, playback pauses for ten seconds, and the next track starts. The interval is
+  **Fade cortinas after** in Preferences > Advanced (default 80 seconds, range 5 to 600). While
+  the timer is armed a stop button appears beside the cortina's duration; clicking it, or the
+  play/pause button, cancels the automation.
+- **Effects bypass.** Tracks in the genres listed under **Bypass effects for** in Preferences >
+  Advanced (default `Cortina`) play with the effect chain bypassed, so an EQ tuned for old tango
+  transfers does not colour modern cortina material. The bypass is switched at the track boundary
+  while the graph is silent. A script can override it for one track through the new
+  `bypasses effects` property, and the override is saved with the setlist.
+
+## Fade stop
+
+Stopping is a two-click action in Embrace: the first click arms the button, the second stops.
+In CloseEmbrace the second click fades the track out over five seconds. A double-click stops
+immediately. The AppleScript `stop` command fades too.
+
+## Auto gap and trailing silence
+
+Embrace pads the gap between tracks so that the outgoing track's trailing silence, the incoming
+track's leading silence and the padding add up to the auto gap. CloseEmbrace stops each track
+where its detected trailing silence begins and pads the gap from the incoming track's leading
+silence alone. A track that ends with several seconds of silence no longer stretches the gap.
+
+## Playlists and the Compas hand-off
+
+CloseEmbrace is the playback half of a two-app workflow: sets are built in Compas, a companion
+app, and handed over as an M3U playlist.
+
+- `.m3u` and `.m3u8` files are declared as an openable document type, so another application, or
+  `open` from a shell, can send a playlist to the running app. Drag and drop always worked;
+  LaunchServices refused undeclared types.
+- A `#EXT-COMPAS:rate=1.02` line before a playlist entry sets that track's speed on arrival,
+  exactly as if it had been set by hand. The directive applies to the next entry only, is
+  discarded if that entry is a folder or a nested playlist, and unknown keys or malformed values
+  are ignored.
+- [`Scripts/add_tracks.applescript`](Scripts/add_tracks.applescript) is a command-line helper that
+  appends audio files or M3U playlists to the current setlist through AppleEvents.
+
+## AppleScript
+
+- New `setlist changed` event, sent when tracks are reordered or removed. Additions do not send
+  it, since they already send `metadata available`.
+- New `bypasses effects` read/write track property.
+- `stop` fades instead of stopping immediately.
+- [`Scripts/SetlistAutomations.applescript`](Scripts/SetlistAutomations.applescript) is the
+  handler script this fork is used with. It colours tracks by genre as metadata arrives (Cortina
+  red, Milonga blue, Vals green) and sets the auto gap to 2 seconds before a cortina and 4
+  seconds otherwise, looking one track ahead. Copy it into
+  `~/Library/Application Support/CloseEmbrace/Scripts/` and choose it as the handler script in
+  Preferences > Advanced.
+
+## Track list
+
+- Label colours use the Solarized palette.
+- The coloured edge label moved from the right side of the row to the left.
+- Album artist is shown before artist.
+- The duration shows the speed offset when it is not normal.
+- A cancel button appears on a cortina while its auto-fade timer is armed.
+- Row icons are created once and shown or hidden, instead of being rebuilt while scrolling.
+
+## Metadata
+
+- Album artist, year and BPM are also read from Vorbis-comment style tags (`ALBUMARTIST`,
+  `ALBUM ARTIST`, `DATE`, `BPM`), which is how FLAC files carry them, and from the AudioToolbox
+  info dictionary for AIFF and WAV.
+- AVFoundation metadata parsing runs for every file type, not only for those AudioToolbox does
+  not handle.
+
+## Audio engine fixes
+
+Adding a time-stretch stage exposed several engine problems, most of them only reachable with
+the setup this fork is used on: mono 96 kHz ALAC files on an external DAC at 96 or 192 kHz, hog
+mode, 4096-frame buffers and a third-party EQ in the chain.
+
+- Buffers upstream of the time-pitch unit are sized for its input pull, which is larger than the
+  device buffer whenever the rate is above 1.0. This was a heap overflow, confirmed with
+  AddressSanitizer.
+- The sample rate converter's output capacity is restored on every render. Without that, a mono
+  source at a mismatched sample rate produced garbage as soon as the speed was raised.
+- Audio units are reconfigured when only the sample rate changes. A unit configured at 96 kHz used
+  to keep running at 96 kHz after a switch to 192 kHz, inaudible at normal speed and screeching
+  off it.
+- Playback status is timestamped with when the audio is heard rather than rendered, so the end of
+  a track is no longer reported about 90 ms early and the next track no longer clips the tail
+  of the previous one.
+- Track changes wait for observed silence rather than a predicted latency. The time-pitch unit's
+  reported latency is not its real latency, which grows while the rate is off 1.0 and persists
+  until the unit is reset.
+- A track's rate and effect bypass are applied at the track boundary, after that drain, so no
+  unit sees a change with audio in flight.
+- The emergency limiter is reset between tracks. Its decay doubles on every re-trigger, so gain
+  reduction from one track used to follow into the next.
+- A ring buffer mapping leak of about 18 MB per engine at startup is fixed, and the effect reset
+  list that was built backwards is corrected.
+- A fade in progress is cancelled when the track ends on its own, and cortina timers no longer
+  resume playback after a set has ended.
+
+## Diagnostics and recovery
+
+- **Controls > Rebuild Audio Engine** (⌥⌘R, while stopped) replaces the time-pitch unit and
+  reallocates the effects, the same path a fresh launch takes. If a bad sound survives a stop
+  and restart but clears with a rebuild, the fault was in-process unit state.
+- The log records the rate each track starts at, whether the limiter engaged during a track, the
+  downstream latency (which fingerprints the configured sample rate) and the largest frame
+  counts seen on either side of the time-pitch unit. Logs are in
+  `~/Library/Application Support/CloseEmbrace/Logs/`.
+- [`CLAUDE.md`](CLAUDE.md) documents the audio graph invariants, the setup this fork targets and
+  how to build standalone harnesses against the `Hug*` primitives.
+
+## Building
+
+Open `Embrace.xcodeproj` in Xcode and build the `Embrace` scheme, or from a shell:
+
+```
+xcodebuild -project Embrace.xcodeproj -scheme Embrace -configuration Release build CODE_SIGNING_ALLOWED=NO
+```
+
+The product is `CloseEmbrace.app` and requires macOS 11 or later.
+
+## Relationship to upstream
+
+- Forked from Embrace 4.0.1, build 1255 (March 2026). Upstream changes since then have not been
+  merged.
+- The bundle identifier is the one upstream uses for open-source builds,
+  `com.ricciadams.opensource.Embrace`, so CloseEmbrace and an open-source build of Embrace read
+  the same preferences. The official Embrace release uses a different identifier and is
+  unaffected. Logs, scripts and other support files live under
+  `~/Library/Application Support/CloseEmbrace/`.
 
 ## License
 
-I only care about proper attribution in source code. While attribution in binary form is welcomed, it is not necessary.
-
-Hence, unless otherwise noted, all files in this project are licensed under both the [MIT License](https://github.com/iccir/Embrace/blob/main/LICENSE) **or** the [1-clause BSD License](https://opensource.org/license/bsd-1-clause). You may choose either license.
+The original code is copyright Ricci Adams and is licensed under both the
+[MIT License](LICENSE) **or** the
+[1-clause BSD License](https://opensource.org/license/bsd-1-clause); you may choose either.
+Changes in this fork are offered under the same terms.
 
 `SPDX-License-Identifier: MIT OR BSD-1-Clause`
