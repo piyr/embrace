@@ -1,7 +1,16 @@
+# Xcode build output and per-user state
+Build/*
+!Build/Archive.sh
+DerivedData/
+xcuserdata/
+
+# Finder
+.DS_Store
+
 # Scratch files
 .gemini/
-Build/
 a.scpt
-test_script.applescript
 build.log
+commit_msg.txt
+test_script.applescript
 test*
