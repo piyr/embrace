@@ -167,8 +167,8 @@ The product is `CloseEmbrace.app` and requires macOS 11 or later.
 
 ## Relationship to upstream
 
-- Forked from Embrace 4.0.1, build 1255 (March 2026). Upstream changes since then have not been
-  merged.
+- Forked from Embrace 4.0.1 (build 1255, March 2026) and merged with upstream through Embrace 4.1
+  (build 1261, August 2026).
 - The bundle identifier is the one upstream uses for open-source builds,
   `com.ricciadams.opensource.Embrace`, so CloseEmbrace and an open-source build of Embrace read
   the same preferences. The official Embrace release uses a different identifier and is
