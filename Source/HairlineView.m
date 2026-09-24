@@ -1,4 +1,4 @@
-// (c) 2018-2024 Ricci Adams
+// (c) 2018-2026 Ricci Adams
 // MIT License (or) 1-clause BSD License
 
 #import "HairlineView.h"
@@ -7,37 +7,30 @@
 @implementation HairlineView
 
 
+- (void) viewDidChangeEffectiveAppearance
+{
+    [self setNeedsDisplay:YES];
+}
+
+
 - (void) drawRect:(NSRect)dirtyRect
 {
-    if (!_borderColor) return;
-
     CGFloat scale    = [[self window] backingScaleFactor];
     CGFloat onePixel = scale > 1 ? 0.5 : 1;
     CGRect  rect     = GetInsetBounds(self);
 
-    [_borderColor set];
+    rect.origin.y =  (_layoutAttribute == NSLayoutAttributeTop) ?
+        rect.size.height - onePixel :
+        0;
 
-    if (_layoutAttribute == NSLayoutAttributeTop) {
-        rect.origin.y = rect.size.height - onePixel;
-        NSRectFill(rect);
+    rect.size.height = onePixel;
 
-    } else if (_layoutAttribute == NSLayoutAttributeBottom) {
-        rect.origin.y = 0;
-        NSRectFill(rect);
-    }
+    [[NSColor colorNamed:@"SetlistHairlineColor"] set];
+    NSRectFill(rect);
 }
 
 
 #pragma mark - Accessors
-
-- (void) setBorderColor:(NSColor *)borderColor
-{
-    if (_borderColor != borderColor) {
-        _borderColor = borderColor;
-        [self setNeedsDisplay:YES];
-    }
-}
-
 
 - (void) setLayoutAttribute:(NSLayoutAttribute)layoutAttribute
 {
