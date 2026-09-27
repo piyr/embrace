@@ -19,6 +19,7 @@ only what is different.
 | Playlists | Drag and drop | Also openable from other apps, with a directive that sets a track's speed |
 | Scripting | `metadata available`, `current track changed` | Adds a `setlist changed` event and a `bypasses effects` track property |
 | Track list | Labels on the right edge | Solarized labels on the left edge, album artist first, speed in the duration column |
+| Metadata | FLAC tags via AudioToolbox only | AVFoundation too; album artist, year and BPM read from FLAC |
 | Recovery | Reset on stop | Controls > Rebuild Audio Engine |
 
 ## Per-track playback speed
@@ -108,11 +109,11 @@ app, and handed over as an M3U playlist.
 
 ## Metadata
 
-- Album artist, year and BPM are also read from Vorbis-comment style tags (`ALBUMARTIST`,
-  `ALBUM ARTIST`, `DATE`, `BPM`), which is how FLAC files carry them, and from the AudioToolbox
-  info dictionary for AIFF and WAV.
-- AVFoundation metadata parsing runs for every file type, not only for those AudioToolbox does
-  not handle.
+Embrace read FLAC tags only through AudioToolbox, which surfaces a fixed set of fields, so
+album artist, year and BPM were missing from FLAC files. CloseEmbrace also runs the AVFoundation
+parser on FLAC and AIFF files and recognises the Vorbis comment names those tags use
+(`ALBUMARTIST`, `ALBUM ARTIST`, `DATE`, `BPM`), so the three fields are picked up from FLAC and
+appear in the track list and to scripts.
 
 ## Audio engine fixes
 
