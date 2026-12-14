@@ -187,7 +187,9 @@ Open `Embrace.xcodeproj` in Xcode and build the `Embrace` scheme, or from a shel
 xcodebuild -project Embrace.xcodeproj -scheme Embrace -configuration Release build CODE_SIGNING_ALLOWED=NO
 ```
 
-The product is `CloseEmbrace.app` and requires macOS 11 or later.
+The product is `CloseEmbrace.app` and requires macOS 12 or later. Embrace itself targets
+macOS 11, which Xcode 27 can no longer build for; CloseEmbrace 4.1.0.0 is the last release that
+runs there.
 
 ## Relationship to upstream
 
