@@ -20,6 +20,7 @@ only what is different.
 | Scripting | `metadata available`, `current track changed` | Adds a `setlist changed` event and a `bypasses effects` track property |
 | Track list | Labels on the right edge | Solarized labels on the left edge, album artist first, speed in the duration column |
 | Metadata | FLAC tags via AudioToolbox only | AVFoundation too; album artist, year and BPM read from FLAC |
+| Output device | Set up the moment it appears; a failed start still shows the track as playing | Left to settle, test-started on arrival; a failed start stops playback and offers a relaunch |
 | Recovery | Reset on stop | Controls > Rebuild Audio Engine |
 
 ## Per-track playback speed
@@ -144,11 +145,33 @@ mode, 4096-frame buffers and a third-party EQ in the chain.
 - A fade in progress is cancelled when the track ends on its own, and cortina timers no longer
   resume playback after a set has ended.
 
+## Output device start-up
+
+Embrace sets up the output device the moment it appears. When that lands while macOS is still
+configuring the device, as it can when a USB DAC is plugged in with the app already running,
+Core Audio can leave the app's IO on the device paused. Every Play then freezes the app for
+seven seconds and shows a track as playing with nothing coming out, until the app is relaunched.
+It has been seen once. CloseEmbrace guards against it at each step.
+
+- **Settle.** A device that has just appeared, or whose sample rate has just changed, is left
+  alone for a second before hog mode is taken and the output is pointed at it. Play is refused
+  meanwhile, and a cortina's timed restart keeps trying for a few seconds.
+- **Start test.** A second after a USB, Thunderbolt or FireWire device is set up, the output is
+  started and stopped once with nothing playing, so a device that will not start is found when
+  it is plugged in rather than at the first track.
+- **Failed start.** If the output does not start, playback stops instead of carrying on in
+  silence, and an alert offers **Relaunch**, which keeps the set list, played tracks and volume,
+  or **Try Again**. The alert appears without a click, because most tracks are started by a
+  timer. AppleScript's `play` returns an error while the output is not ready.
+
 ## Diagnostics and recovery
 
 - **Controls > Rebuild Audio Engine** (⌥⌘R, while stopped) replaces the time-pitch unit and
   reallocates the effects, the same path a fresh launch takes. If a bad sound survives a stop
   and restart but clears with a rebuild, the fault was in-process unit state.
+- Log lines carry the date and the time to the millisecond, in the form `log show --style compact`
+  prints, so the app log and the system log read as one timeline. Every start of the output is
+  timed and logged.
 - The log records the rate each track starts at, whether the limiter engaged during a track, the
   downstream latency (which fingerprints the configured sample rate) and the largest frame
   counts seen on either side of the time-pitch unit. Logs are in

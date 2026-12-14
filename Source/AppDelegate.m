@@ -102,6 +102,8 @@
     NSMutableArray    *_editEffectControllers;
     
     NSXPCConnection   *_connectionToWorker;
+
+    BOOL               _relaunchAfterTerminating;
 }
 
 
@@ -329,6 +331,68 @@
     
     for (HugAudioDevice *device in [HugAudioDevice allDevices]) {
         [device releaseHogMode];
+    }
+
+    if (_relaunchAfterTerminating) {
+        [self _startRelauncher];
+    }
+}
+
+
+- (void) relaunch
+{
+    EmbraceLogMethod();
+
+    _relaunchAfterTerminating = YES;
+
+    [NSApp terminate:self];
+
+    // -terminate: comes back only if the quit was cancelled, and the next quit is then an
+    // ordinary one.
+    //
+    _relaunchAfterTerminating = NO;
+}
+
+
+// Leaves behind a shell that waits for this process to exit and then opens the app again.
+//
+// The new instance must not start while this one is alive. Effect settings are written on
+// the way out and read once at launch, so an instance started early would come up with the
+// settings from before this session and later save them over tonight's; and it would find
+// the output device hogged by us. Opened by path because several copies of the app with the
+// same identifier can be on one disk. Gives up after 10 seconds rather than open a second
+// instance beside a first that has hung.
+//
+- (void) _startRelauncher
+{
+    NSString *script =
+        @"n=0; "
+        @"while kill -0 \"$1\" 2>/dev/null; do "
+        @"n=$((n+1)); [ \"$n\" -gt 100 ] && exit 1; "
+        @"/bin/sleep 0.1; "
+        @"done; "
+        @"exec /usr/bin/open -n \"$2\"";
+
+    NSTask *task = [[NSTask alloc] init];
+
+    [task setExecutableURL:[NSURL fileURLWithPath:@"/bin/sh"]];
+
+    [task setArguments:@[
+        @"-c", script, @"relaunch",
+        [NSString stringWithFormat:@"%d", (int)getpid()],
+        [[NSBundle mainBundle] bundlePath]
+    ]];
+
+    [task setStandardInput: [NSFileHandle fileHandleWithNullDevice]];
+    [task setStandardOutput:[NSFileHandle fileHandleWithNullDevice]];
+    [task setStandardError: [NSFileHandle fileHandleWithNullDevice]];
+
+    NSError *error = nil;
+
+    if ([task launchAndReturnError:&error]) {
+        EmbraceLog(@"AppDelegate", @"Relauncher started, will reopen %@", [[NSBundle mainBundle] bundlePath]);
+    } else {
+        EmbraceLog(@"AppDelegate", @"Could not start the relauncher: %@", error);
     }
 }
 

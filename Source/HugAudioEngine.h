@@ -14,12 +14,22 @@
 // bypass are applied only once the graph has drained the previous track, so no unit sees a
 // state change with audio in flight. -updatePlaybackRate: remains for live changes.
 //
+// Returns NO if nothing is playing afterwards. When the reason is that the output device
+// would not start, outStartError holds what AudioOutputUnitStart returned; otherwise noErr.
+//
 - (BOOL) playAudioFile: (HugAudioFile *) file
              startTime: (NSTimeInterval) startTime
               stopTime: (NSTimeInterval) stopTime
                padding: (NSTimeInterval) padding
                   rate: (double) rate
-       bypassesEffects: (BOOL) bypassesEffects;
+       bypassesEffects: (BOOL) bypassesEffects
+      outputStartError: (OSStatus *) outStartError;
+
+// Starts the configured output with nothing attached and stops it again, to find out
+// whether the device will start at all. Returns what AudioOutputUnitStart returned. Blocks
+// for a few milliseconds normally and for about 7 seconds when Core Audio has left this
+// process's IO on the device paused. Stops the hardware first; not for use while playing.
+- (OSStatus) testOutputStart;
 
 // Stops playback of the audio file
 - (void) stopPlayback;

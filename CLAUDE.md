@@ -53,6 +53,13 @@ Other non-obvious wiring:
   should write to the units at a track boundary; `-updatePlaybackRate:` is for live ramps.
 - `-[AUAudioUnit reset]` is only safe when the output unit is stopped, i.e. in
   `-_reallyStopHardware`. The hardware keeps running for 30 seconds after `-stopPlayback`.
+- The output unit is started in one place, `-[HugAudioEngine _startOutput]`, which times and
+  logs every start and stops the hardware again if the start fails. Stopped means idle:
+  `-_reallyStopHardware` leaves no source attached, so a start that sends nothing new
+  (`-testOutputStart`) renders silence.
+- `-[Player play]` can refuse. `_outputConfigured`, not `issue == PlayerIssueNone`, is what
+  says the engine is set up for the device, and a reconfigure pass that ends early always
+  ends with an issue raised and a retry scheduled. A retry never runs under a current track.
 - Nothing rebuilds the units on its own: `reset` is the only automatic recovery. Controls >
   Rebuild Audio Engine (Option-Command-R, stopped only) replaces the time-pitch unit and
   reallocates the effects. If a bad sound survives a stop and restart but clears with a
@@ -82,6 +89,29 @@ definitions into a stub rather than retyping them, so the test uses the real val
 Audio units can be probed directly for latency, pull sizes, buffer contract and CPU without
 running the app. Build buffer-overflow tests with `-fsanitize=address`.
 
+**A freeze or silence when a track starts is in the unified log, not the app log.** The app
+log shows `Error: AudioOutputUnitStart (35) after 7190 ms`; the reason is in
+
+```
+/usr/bin/log show --start "<date> <time>" --end "<date> <time>" --style compact --predicate \
+  'process == "CloseEmbrace" AND (eventMessage CONTAINS "PauseIO" OR eventMessage CONTAINS "ResumeIO"
+   OR eventMessage CONTAINS "IO is still disabled" OR eventMessage CONTAINS "Start failed")'
+```
+
+for the minute of the failure and for the minute the output device arrived. In
+`PauseIO: <- a b c, id:N` the middle number is the HAL client's pause count for IO context N.
+The context for the output device must be back at 0 once an arrival has settled; one that
+ends at 1, after a `ResumeIO: -> 0 0 0`, is the fault described under Gotchas. The unified
+log keeps about three days, so capture it the same day. App log timestamps are in the same
+format so the two can be merged.
+
+**Test switches** are launch arguments and are never stored:
+`-HugSimulateStartFailure N[:ms]` makes the Nth output start of the launch fail after
+blocking that long (2:7200 is the first Play after a passed start test), and
+`-OutputSettleInterval <seconds>` overrides the settle wait (0 is the old behaviour). Pass
+them with `open /full/path/CloseEmbrace.app --args ...`; several copies of the app share one
+bundle identifier on this disk, so never by name.
+
 **Logs:** `~/Library/Application Support/CloseEmbrace/Logs/`. Per-track analysis (including
 `trackLoudness` and `trackPeak`) is in `.../Tracks/` as plists — useful for reasoning about
 real gain staging rather than synthetic assumptions.
@@ -103,6 +133,26 @@ real gain staging rather than synthetic assumptions.
   crest factor is not. Percussive material goes the other way and loses peak. This trips the
   emergency limiter, whose decay doubles on re-trigger up to 16 seconds, so it must be reset
   between tracks.
+- **Taking hog mode on a device the system is still configuring leaves this process's IO on
+  it paused for good.** coreaudiod publishes a device and then restores its saved format
+  (224 ms on the iBasso, which STALLs a mute request three times), and it carries out a
+  sample rate change well after the device starts reporting the new rate. Around each change
+  it pauses every client's IO and resumes it at the end. If hog mode is taken in between,
+  the new owner is resumed early and the resume at the end is skipped; the HAL client clamps
+  its pause count at zero, so one pause is left unmatched. Every later
+  `AudioOutputUnitStart` on that device object then blocks its caller for 7.2 s and returns
+  35 without reaching coreaudiod. Stop and play, hog release and retake, and reconfiguring
+  the output unit do not clear it; a new process does. This is why
+  `-[Player _reconfigureOutput_attempt]` holds a settle deadline, why a start test follows
+  an arrival, and why a failed start becomes `PlayerIssueErrorStartingOutputDevice` instead
+  of being retried. Seen once (2026-11-12), on the only occasion in three months of logs
+  that the selected DAC was plugged in with the app already running.
+- **After a failed `AudioOutputUnitStart` the output unit still reports `IsRunning`** until
+  it is stopped, which sends every `-_isRunning` branch in the engine the wrong way.
+- **A modal alert started from a block on the main queue stops that queue being serviced**
+  until it closes, and the device listeners are delivered there. Present one with
+  `-performSelector:withObject:afterDelay:` instead, and never from inside a reconfigure
+  pass, which can be running inside a device list refresh.
 - **`[nil caseInsensitiveCompare:]` returns 0, which is `NSOrderedSame`.** A nil genre
   compares equal to everything. Length-check first.
 - Menu items created in `AppDelegate` are validated by **`AppDelegate`**, not by the

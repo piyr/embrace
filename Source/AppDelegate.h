@@ -14,6 +14,9 @@
 
 - (void) performPreferredPlaybackAction;
 
+// Quits, and starts the app again once this process has gone.
+- (void) relaunch;
+
 - (void) displayErrorForTrack:(Track *)track;
 
 - (void) showEffectsWindow;

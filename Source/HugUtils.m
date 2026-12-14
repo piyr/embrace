@@ -146,6 +146,19 @@ extern NSString *HugGetStringForFourCharCode(OSStatus fcc)
 }
 
 
+NSString *HugGetLaunchArgument(NSString *name)
+{
+    NSArray<NSString *> *arguments = [[NSProcessInfo processInfo] arguments];
+    NSUInteger index = [arguments indexOfObject:[@"-" stringByAppendingString:name]];
+
+    if ((index == NSNotFound) || ((index + 1) >= [arguments count])) {
+        return nil;
+    }
+
+    return [arguments objectAtIndex:(index + 1)];
+}
+
+
 BOOL HugCheckError(OSStatus error, NSString *category, NSString *operation)
 {
     if (error == noErr) {

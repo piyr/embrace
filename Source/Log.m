@@ -104,10 +104,14 @@ void EmbraceLog(NSString *category, NSString *format, ...)
 
     va_start(v, format);
 
+    // Dated, to the millisecond, and in the same form as "log show --style compact", so that
+    // these lines and the system's can be read as one timeline. What goes wrong at a device
+    // connection is over in a quarter of a second, and a log can span more than one day.
+    //
     if (!sLogFileDateFormatter) {
         sLogFileDateFormatter = [[NSDateFormatter alloc] init];
-        [sLogFileDateFormatter setTimeStyle:NSDateFormatterMediumStyle];
-        [sLogFileDateFormatter setDateStyle:NSDateFormatterNoStyle];
+        [sLogFileDateFormatter setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+        [sLogFileDateFormatter setDateFormat:@"yyyy-MM-dd HH:mm:ss.SSS"];
     }
 
     NSString *dateString = [sLogFileDateFormatter stringFromDate:[NSDate date]];

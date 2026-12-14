@@ -221,6 +221,10 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
     UInt32 _reportedUpstreamFrameCount;
     UInt32 _reportedDownstreamFrameCount;
     UInt32 _reportedLimiterEngageCount;
+
+    NSInteger      _outputStartCount;
+    NSInteger      _simulatedFailureStart;
+    NSTimeInterval _simulatedFailureDuration;
 }
 
 
@@ -261,6 +265,26 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
         _errorRingBuffer  = HugRingBufferCreate(8196);
 
         _timePitchAudioUnit = [self _makeTimePitchAudioUnit];
+
+        // Test switch: "-HugSimulateStartFailure N[:ms]" on the command line makes the Nth
+        // start of the output in this process fail after blocking for that long, the way a
+        // start does when Core Audio has left our IO on the device paused. It is the only
+        // way to exercise that path on demand.
+        //
+        NSString *simulatedFailure = HugGetLaunchArgument(@"HugSimulateStartFailure");
+
+        if (simulatedFailure) {
+            NSArray<NSString *> *parts = [simulatedFailure componentsSeparatedByString:@":"];
+
+            _simulatedFailureStart = [[parts firstObject] integerValue];
+
+            if ([parts count] > 1) {
+                _simulatedFailureDuration = [[parts objectAtIndex:1] doubleValue] / 1000.0;
+            }
+
+            HugLog(@"HugAudioEngine", @"ARMED: output start #%ld of this launch will be made to fail after %g ms",
+                (long)_simulatedFailureStart, _simulatedFailureDuration * 1000.0);
+        }
     }
 
     return self;
@@ -357,6 +381,52 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
     );
     
     return isRunning ? YES : NO;
+}
+
+
+// The one place the output unit is started, so every start is timed and logged the same way
+// and a failed one always leaves the engine as an ordinary stop does.
+//
+// A start that fails after blocking for several seconds means Core Audio has left this
+// process's IO on the device paused (see "Gotchas" in CLAUDE.md). After such a failure the
+// output unit goes on reporting itself as running until it is stopped, which would send
+// every -_isRunning branch in this file the wrong way.
+//
+- (OSStatus) _startOutput
+{
+    _outputStartCount++;
+
+    BOOL     simulated = (_outputStartCount == _simulatedFailureStart);
+    UInt64   startTime = HugGetCurrentHostTime();
+    OSStatus err       = noErr;
+
+    if (simulated) {
+        [NSThread sleepForTimeInterval:_simulatedFailureDuration];
+        err = 35;
+    } else {
+        err = AudioOutputUnitStart(_outputAudioUnit);
+    }
+
+    double elapsed = HugGetSecondsWithHostTime(HugGetCurrentHostTime() - startTime) * 1000.0;
+
+    if (err == noErr) {
+        HugLog(@"HugAudioEngine", @"output started in %.0f ms", elapsed);
+        return noErr;
+    }
+
+    // "simulated" goes ahead of the function name so that a search of the logs for the real
+    // error does not find the test runs.
+    //
+    HugLog(@"HugAudioEngine", @"Error: %@AudioOutputUnitStart (%@) after %.0f ms, output unit reports running: %d",
+        simulated ? @"simulated " : @"", HugGetStringForFourCharCode(err), elapsed, (int)[self _isRunning]);
+
+    [self _reallyStopHardware];
+
+    if ([self _isRunning]) {
+        HugLog(@"HugAudioEngine", @"output unit still reports running after AudioOutputUnitStop");
+    }
+
+    return err;
 }
 
 
@@ -754,6 +824,22 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
         @"HugAudioEngine", @"AudioOutputUnitStop"
     );
 
+    // Stopped means idle. -stopPlayback normally takes the source back before we get here,
+    // but not when the output never started, or when the render thread stalled before it
+    // could hand the source over. A later start that sends nothing new (-testOutputStart)
+    // would then pull from whatever was left behind. Nothing is rendering, so plain stores.
+    //
+    if (_currentSource || atomic_load(&_renderUserInfo.inputBlock) || atomic_load(&_renderUserInfo.nextInputBlock)) {
+        HugLog(@"HugAudioEngine", @"output stopped with %@ still attached, detaching", _currentSource);
+
+        atomic_store(&_renderUserInfo.inputBlock,     nil);
+        atomic_store(&_renderUserInfo.nextInputBlock, nil);
+
+        _currentSource     = nil;
+        _currentInputBlock = nil;
+        _switchingSources  = NO;
+    }
+
     // The output unit is stopped, so nothing is inside these units' render blocks. This is
     // the only place it is safe to reset them.
     //
@@ -1013,8 +1099,11 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
                padding: (NSTimeInterval) padding
                   rate: (double) rate
        bypassesEffects: (BOOL) bypassesEffects
+      outputStartError: (OSStatus *) outStartError
 {
     HugLogMethod();
+
+    if (outStartError) *outStartError = noErr;
 
     // Stop first, this should clear the playing HugAudioSource and
     // release the large HugProtectedBuffer objects for the current track.
@@ -1060,10 +1149,18 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
     HugLog(@"HugAudioEngine", @"setup complete, starting output");
 
     if (![self _isRunning]) {
-        HugCheckError(
-            AudioOutputUnitStart(_outputAudioUnit),
-            @"HugAudioEngine", @"AudioOutputUnitStart"
-        );
+        OSStatus err = [self _startOutput];
+
+        // Carrying on would leave the caller showing a track as playing with nothing
+        // rendering it. -_startOutput has already stopped the hardware, which detached the
+        // source; -stopPlayback does the rest of what an ordinary stop does.
+        //
+        if (err != noErr) {
+            [self stopPlayback];
+
+            if (outStartError) *outStartError = err;
+            return NO;
+        }
     }
 
     if (!_updateTimer) {
@@ -1132,6 +1229,34 @@ static OSStatus sHandleAudioDeviceOverload(AudioObjectID inObjectID, UInt32 inNu
 {
     [self stopPlayback];
     [self _reallyStopHardware];
+}
+
+
+- (OSStatus) testOutputStart
+{
+    HugLogMethod();
+
+    if (!_outputDeviceID || !_graphRenderBlock) {
+        HugLog(@"HugAudioEngine", @"no output is configured, nothing to test");
+        return noErr;
+    }
+
+    // Leaves the engine idle: no source, volume at zero, units reset. The start below then
+    // renders silence, the same state the output is in for 30 seconds after every stop.
+    //
+    [self stopHardware];
+
+    OSStatus err = [self _startOutput];
+
+    // -_startOutput stops the hardware itself when the start fails.
+    if (err == noErr) {
+        [self _reallyStopHardware];
+    }
+
+    // The update timer that normally drains this only exists while a file is playing.
+    HugRingBufferConfirmReadAll(_statusRingBuffer);
+
+    return err;
 }
 
 

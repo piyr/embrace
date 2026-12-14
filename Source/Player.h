@@ -13,7 +13,16 @@ typedef NS_ENUM(NSInteger, PlayerIssue) {
     PlayerIssueErrorConfiguringSampleRate,
     PlayerIssueErrorConfiguringFrameSize,
     PlayerIssueErrorConfiguringHogMode,
-    PlayerIssueErrorConfiguringOutputDevice
+    PlayerIssueErrorConfiguringOutputDevice,
+
+    // The device was configured but AudioOutputUnitStart failed on it. Stays until that HAL
+    // object goes away, -retryOutputStart, or a relaunch: nothing a reconfigure does clears
+    // what causes it, and each further attempt can block the main thread for seconds.
+    PlayerIssueErrorStartingOutputDevice,
+
+    // Transient. The device has only just appeared or had its sample rate changed, and is
+    // being left alone until the system has finished configuring it.
+    PlayerIssueDeviceNotReady
 };
 
 typedef NS_ENUM(NSInteger, PlayerInterruptionReason) {
@@ -31,7 +40,13 @@ extern volatile NSInteger PlayerShouldUseCrashPad;
 
 + (instancetype) sharedInstance;
 
-- (void) play;
+// Returns NO if nothing was started. -issue says why when the output was not ready.
+- (BOOL) play;
+
+// Forgets a failed output start and tries the device again. Can block for several seconds
+// if the device still will not start.
+- (void) retryOutputStart;
+
 - (void) hardSkip;
 - (void) hardStop;
 - (void) fadeStop;

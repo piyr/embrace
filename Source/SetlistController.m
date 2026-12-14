@@ -87,6 +87,9 @@ static NSInteger sAutoGapMaximum = 16;
     NSTimer   *_cortinaStopTimer;
     NSTimer   *_cortinaPlayTimer;
     BOOL       _isAutoFadingCortina;
+    NSInteger  _cortinaPlayRetryCount;
+
+    BOOL       _showingIssueAlert;
 }
 
 
@@ -294,6 +297,10 @@ static NSInteger sAutoGapMaximum = 16;
             tooltip = NSLocalizedString(@"The sample rate is not valid for the selected output device", nil);
         } else if (issue == PlayerIssueErrorConfiguringFrameSize) {
             tooltip = NSLocalizedString(@"The number of frames is not valid for the selected output device", nil);
+        } else if (issue == PlayerIssueErrorStartingOutputDevice) {
+            tooltip = NSLocalizedString(@"The selected output device did not start", nil);
+        } else if (issue == PlayerIssueDeviceNotReady) {
+            tooltip = NSLocalizedString(@"The selected output device is being set up", nil);
         } else {
             tooltip = NSLocalizedString(@"The selected output device could not be configured", nil);
         }
@@ -690,6 +697,7 @@ static NSInteger sAutoGapMaximum = 16;
     }
 
     _isAutoFadingCortina = YES;
+    _cortinaPlayRetryCount = 0;
 
     [[Player sharedInstance] fadeStop];
 
@@ -717,7 +725,28 @@ static NSInteger sAutoGapMaximum = 16;
         return;
     }
 
-    [[Player sharedInstance] play];
+    EmbraceLog(@"SetlistController", @"Cortina play timer fired, resuming playback");
+
+    if ([[Player sharedInstance] play]) return;
+
+    // Nobody pressed anything, so nobody is watching for the result. A device that dropped
+    // out during the gap and is back but still being set up gets a few more seconds. Any
+    // other reason the output is not ready has to be put in front of whoever is in the room.
+    // (A device that would not start has done that already, in -player:didUpdateIssue:.)
+    //
+    PlayerIssue issue = [[Player sharedInstance] issue];
+
+    EmbraceLog(@"SetlistController", @"Cortina play timer could not resume playback, issue is %ld", (long)issue);
+
+    if ((issue == PlayerIssueDeviceNotReady) && (_cortinaPlayRetryCount < 5)) {
+        _cortinaPlayRetryCount++;
+        _isAutoFadingCortina = YES;
+
+        _cortinaPlayTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(_handleCortinaPlayTimer:) userInfo:nil repeats:NO];
+
+    } else if ((issue != PlayerIssueNone) && (issue != PlayerIssueErrorStartingOutputDevice)) {
+        [self performSelector:@selector(_showIssueAlertUnprompted) withObject:nil afterDelay:0];
+    }
 }
 
 - (IBAction) cancelCortinaTimerForTrack:(id)sender
@@ -895,8 +924,84 @@ static NSInteger sAutoGapMaximum = 16;
 }
 
 
+// For an issue nobody asked about: a start that failed when no one pressed Play (most tracks
+// are started by the cortina timer, and the start test runs by itself when a device is
+// plugged in), or a timer that could not resume.
+//
+// Always reached through -performSelector:withObject:afterDelay:. The Player reports an issue
+// from inside its reconfigure pass, which can itself be inside a device list refresh, and a
+// modal alert must not run there. Nor may it run from a block on the main queue: that would
+// stop the queue being serviced until the alert is closed, and the device listeners with it.
+//
+- (void) _showIssueAlertUnprompted
+{
+    PlayerIssue issue = [[Player sharedInstance] issue];
+
+    if ((issue == PlayerIssueNone) || (issue == PlayerIssueDeviceNotReady)) return;
+    if (_showingIssueAlert) return;
+
+    if (![NSApp isActive]) {
+        [NSApp requestUserAttention:NSCriticalRequest];
+    }
+
+    NSBeep();
+
+    [self showAlertForIssue:issue];
+}
+
+
+- (void) _runOutputStartFailureAlert
+{
+    HugAudioDevice *device = [[Preferences sharedInstance] mainOutputAudioDevice];
+    NSString *deviceName = [device name];
+
+    NSString *messageText = deviceName ?
+        [NSString stringWithFormat:NSLocalizedString(@"%@ did not start.", nil), deviceName] :
+        NSLocalizedString(@"The selected output device did not start.", nil);
+
+    NSAlert *alert = [[NSAlert alloc] init];
+
+    [alert setMessageText:messageText];
+    [alert setAlertStyle:NSAlertStyleCritical];
+
+    // Relaunching is the only cure that has been seen to work, so it leads.
+    [alert setInformativeText:NSLocalizedString(
+        @"Relaunch CloseEmbrace to play through this device. Your set list, played tracks and volume are kept, and it takes a few seconds.\n\n"
+        @"Try Again tests the device without relaunching. That can take several seconds.\n\n"
+        @"If the device still does not start after a relaunch, unplug it, wait a few seconds and reconnect it.", nil)];
+
+    [alert addButtonWithTitle:NSLocalizedString(@"Relaunch",  nil)];
+    [alert addButtonWithTitle:NSLocalizedString(@"Try Again", nil)];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel",    nil)];
+
+    NSModalResponse response = [alert runModal];
+
+    if (response == NSAlertFirstButtonReturn) {
+        [GetAppDelegate() relaunch];
+
+    } else if (response == NSAlertSecondButtonReturn) {
+        [[Player sharedInstance] retryOutputStart];
+    }
+}
+
+
 - (void) showAlertForIssue:(PlayerIssue)issue
 {
+    // Clears by itself within a second or two, and there is nothing to do about it meanwhile.
+    if (issue == PlayerIssueDeviceNotReady) return;
+
+    // Clicks and key presses made while the main thread was blocked in a failed start are
+    // all delivered the moment it returns.
+    if (_showingIssueAlert) return;
+
+    if (issue == PlayerIssueErrorStartingOutputDevice) {
+        _showingIssueAlert = YES;
+        [self _runOutputStartFailureAlert];
+        _showingIssueAlert = NO;
+
+        return;
+    }
+
     NSString *messageText     = nil;
     NSString *informativeText = nil;
     NSString *otherButton     = nil;
@@ -950,8 +1055,12 @@ static NSInteger sAutoGapMaximum = 16;
 
     if (informativeText) [alert setInformativeText:informativeText];
     if (otherButton)     [alert addButtonWithTitle:otherButton];
-    
-    if ([alert runModal] == NSAlertSecondButtonReturn) {
+
+    _showingIssueAlert = YES;
+    NSModalResponse response = [alert runModal];
+    _showingIssueAlert = NO;
+
+    if (response == NSAlertSecondButtonReturn) {
         [GetAppDelegate() showPreferences];
     }
 }
@@ -1371,6 +1480,9 @@ static NSInteger sAutoGapMaximum = 16;
     [player addObserver:self forKeyPath:@"currentTrack" options:0 context:nil];
 
     [self player:player didUpdatePlaying:NO];
+
+    // The Player configured its output before we were listening.
+    [self player:player didUpdateIssue:[player issue]];
 }
 
 
@@ -1420,6 +1532,12 @@ static NSInteger sAutoGapMaximum = 16;
 - (void) player:(Player *)player didUpdateIssue:(PlayerIssue)issue
 {
     [self _updatePlayButton];
+
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_showIssueAlertUnprompted) object:nil];
+
+    if (issue == PlayerIssueErrorStartingOutputDevice) {
+        [self performSelector:@selector(_showIssueAlertUnprompted) withObject:nil afterDelay:0];
+    }
 }
 
 

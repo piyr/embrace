@@ -108,7 +108,10 @@
     Player *player = [Player sharedInstance];
     
     if (![player isPlaying]) {
-        [player play];
+        if (![player play] && ([player issue] != PlayerIssueNone)) {
+            [command setScriptErrorNumber:errAEEventFailed];
+            [command setScriptErrorString:@"The output device is not ready."];
+        }
     }
 }
 

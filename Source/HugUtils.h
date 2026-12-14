@@ -22,6 +22,10 @@ extern void HugAudioBufferListFree(AudioBufferList *bufferList, BOOL freeData);
 
 extern NSString *HugGetStringForFourCharCode(OSStatus fcc);
 
+// The value that follows "-name" on the command line, or nil. Test switches are read from
+// here rather than from NSUserDefaults so one can never be left behind in stored preferences.
+extern NSString *HugGetLaunchArgument(NSString *name);
+
 extern void HugSetLogger(void (^)(NSString *category, NSString *message));
 
 extern void HugLog(NSString *category, NSString *format, ...) NS_FORMAT_FUNCTION(2,3);

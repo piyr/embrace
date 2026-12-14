@@ -21,6 +21,14 @@ extern NSString * const HugAudioDevicesDidRefreshNotification;
 @property (nonatomic, readonly, getter=isConnected) BOOL connected;
 @property (nonatomic, readonly) AudioObjectID objectID;
 
+// When the current HAL object for this device appeared, as -[NSProcessInfo systemUptime].
+// Zero if it was already present when the app first listed devices. The system goes on
+// configuring a device for a while after publishing it; see -[Player _reconfigureOutput_attempt].
+@property (nonatomic, readonly) NSTimeInterval arrivalTime;
+
+// kAudioDeviceTransportType...
+@property (nonatomic, readonly) UInt32 transportType;
+
 @property (nonatomic, readonly, copy) NSString *deviceUID;
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSString *manufacturer;

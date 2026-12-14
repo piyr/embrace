@@ -6,6 +6,7 @@
 #import "HugUtils.h"
 
 static NSArray *sAllDevices = nil;
+static BOOL sDidInitialRefresh = NO;
 
 NSString * const HugAudioDevicesDidRefreshNotification = @"HugAudioDevicesDidRefresh";
 
@@ -301,6 +302,7 @@ static void sLoadDouble(NSString *opName, AudioObjectID objectID, AudioObjectPro
     [[NSNotificationCenter defaultCenter] postNotificationName:HugAudioDevicesDidRefreshNotification object:self];
    
     isRefreshing = NO;
+    sDidInitialRefresh = YES;
 }
 
 
@@ -459,6 +461,16 @@ static void sLoadDouble(NSString *opName, AudioObjectID objectID, AudioObjectPro
     if (_objectID != objectID) {
         [self willChangeValueForKey:@"objectID"];
         _objectID = objectID;
+
+        // Devices found by the first listing were there before we were. Anything later is a
+        // HAL object that has only just been published.
+        //
+        _arrivalTime = (objectID && sDidInitialRefresh) ? [[NSProcessInfo processInfo] systemUptime] : 0;
+
+        if (objectID) {
+            _transportType = kAudioDeviceTransportTypeUnknown;
+        }
+
         [self didChangeValueForKey:@"objectID"];
     }
 
@@ -766,6 +778,12 @@ static void sLoadDouble(NSString *opName, AudioObjectID objectID, AudioObjectPro
 - (BOOL) isBuiltIn
 {
     return [self _transportType] == kAudioDeviceTransportTypeBuiltIn;
+}
+
+
+- (UInt32) transportType
+{
+    return [self _transportType];
 }
 
 

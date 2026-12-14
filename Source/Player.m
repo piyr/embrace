@@ -12,6 +12,7 @@
 #import "HugAudioSettings.h"
 #import "HugAudioSource.h"
 #import "HugAudioFile.h"
+#import "HugUtils.h"
 
 #import <pthread.h>
 #import <signal.h>
@@ -26,6 +27,37 @@ static NSString * const sStereoLevelKey   = @"stereo-level";
 static NSString * const sStereoBalanceKey = @"stereo-balance";
 
 static double sMaxVolume = 1.0 - (2.0 / 32767.0);
+
+// A sample rate change we asked for is given this long to show up on the device before it
+// is reported as a failure and asked for again.
+static const NSTimeInterval sOutputRateChangeTimeout = 5.0;
+
+// See -_runOutputStartTest.
+static const NSTimeInterval sOutputStartTestDelay = 1.0;
+static const NSInteger      sOutputStartTestLimit = 3;
+
+
+// How long a device is left alone after it appears, or after its sample rate has changed.
+// See -_reconfigureOutput_attempt. coreaudiod took 224 ms to finish with the DAC this was
+// written for; "-OutputSettleInterval <seconds>" on the command line overrides it for
+// testing, and 0 restores the old behaviour of taking the device at once.
+//
+static NSTimeInterval sGetOutputSettleInterval(void)
+{
+    static NSTimeInterval sInterval = 1.0;
+    static dispatch_once_t sOnceToken;
+
+    dispatch_once(&sOnceToken, ^{
+        NSString *argument = HugGetLaunchArgument(@"OutputSettleInterval");
+
+        if (argument) {
+            sInterval = MAX(0.0, [argument doubleValue]);
+            EmbraceLog(@"Player", @"OutputSettleInterval is %g s for this launch", sInterval);
+        }
+    });
+
+    return sInterval;
+}
 
 
 @interface Player ()
@@ -51,6 +83,25 @@ static double sMaxVolume = 1.0 - (2.0 / 32767.0);
     BOOL            _outputResetsVolume;
     
     AudioDeviceID _listeningDeviceID;
+
+    // Output state, all owned by -_reconfigureOutput_attempt. _outputConfigured is the only
+    // thing that says the engine is set up for _outputDevice; an issue of None does not.
+    BOOL            _outputConfigured;
+    AudioDeviceID   _configuredDeviceID;
+    NSTimeInterval  _reportedArrivalTime;
+
+    NSTimeInterval  _outputSettleDeadline;
+    BOOL            _outputRateChangePending;
+    BOOL            _outputRateChangeTimedOut;
+    double          _outputRateChangeTarget;
+    NSTimeInterval  _outputRateChangeTime;
+
+    HugAudioDevice *_failedStartDevice;
+    AudioDeviceID   _failedStartDeviceID;
+
+    BOOL            _outputStartTestWanted;
+    NSInteger       _outputStartTestCount;
+    NSTimeInterval  _outputStartTestTime;
 
     BOOL         _hadChangeDuringPlayback;
 
@@ -126,14 +177,31 @@ static double sMaxVolume = 1.0 - (2.0 / 32767.0);
 - (void) observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
     if (object == _outputDevice) {
-        if ([keyPath isEqualToString:@"connected"]) {
-            if (![_outputDevice isConnected]) {
+        // "objectID" rather than "connected": a device that is unplugged and plugged back in
+        // while the main thread is busy shows up as one refresh in which the ID changes and
+        // "connected" never does, and it is a new HAL object all the same.
+        //
+        if ([keyPath isEqualToString:@"objectID"]) {
+            AudioObjectID oldID = [[change objectForKey:NSKeyValueChangeOldKey] unsignedIntValue];
+            AudioObjectID newID = [[change objectForKey:NSKeyValueChangeNewKey] unsignedIntValue];
+
+            if (!newID) {
                 EmbraceLog(@"Player", @"Calling -hardStop due to %@ -isConnected returning false", _outputDevice);
 
                 [self hardStop];
                 [self _reconfigureOutput];
 
             } else {
+                EmbraceLog(@"Player", @"%@ arrived as object %lu (was %lu)", _outputDevice, (unsigned long)newID, (unsigned long)oldID);
+
+                // Replaced without ever reading as disconnected. Whatever was playing was
+                // playing through the old object.
+                //
+                if (oldID) [self hardStop];
+
+                _outputStartTestWanted = YES;
+                _outputStartTestCount  = 0;
+
                 if (![self isPlaying]) {
                     [self _reconfigureOutput];
                 }
@@ -387,12 +455,14 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
             dispatch_async(dispatch_get_main_queue(), ^{
                 EmbraceLog(@"Player", @"kAudioDevicePropertyDeviceHasChanged on audio device %ld", (long)inObjectID);
                 [player _handleAudioDeviceHasChanged];
+                [player _handleAudioDeviceWasReconfigured];
             });
 
         } else if (address.mSelector == kAudioDevicePropertyNominalSampleRate) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 EmbraceLog(@"Player", @"kAudioDevicePropertyNominalSampleRate changed on audio device %ld", (long)inObjectID);
                 [player _handleAudioDeviceHasChanged];
+                [player _handleAudioDeviceWasReconfigured];
             });
 
         } else if (address.mSelector == kAudioDevicePropertyHogMode) {
@@ -437,6 +507,33 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
 }
 
 
+// The system reconfigured the device after we had finished setting it up. Nothing is wrong
+// with its settings, or -_handleAudioDeviceHasChanged would have said so, but this is what
+// a device looks like from here when we took it before the system was done with it, and
+// that is how our IO on it gets left paused. These two notifications have been logged once
+// since August 2026: one second after the pass that preceded the first failed start.
+//
+- (void) _handleAudioDeviceWasReconfigured
+{
+    if (_currentTrack || !_outputConfigured || (_issue != PlayerIssueNone)) return;
+
+    if ([_outputDevice isHoggedByAnotherProcess] ||
+        ([_outputDevice nominalSampleRate] != _outputSampleRate) ||
+        ([_outputDevice frameSize] != _outputFrames))
+    {
+        return;
+    }
+
+    // Our own test, should it ever cause one of these, must not cause another test.
+    if (([[NSProcessInfo processInfo] systemUptime] - _outputStartTestTime) < 0.5) return;
+
+    EmbraceLog(@"Player", @"%@ was reconfigured after being set up, will check that it still starts", _outputDevice);
+
+    _outputStartTestWanted = YES;
+    [self _scheduleOutputStartTest];
+}
+
+
 #pragma mark - Graph
 
 - (void) _reconfigureOutput_attempt
@@ -459,6 +556,9 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         _listeningDeviceID = 0;
     }
 
+    // Whatever this pass decides, a start test waiting on the previous one no longer applies.
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_runOutputStartTest) object:nil];
+
     __block BOOL ok = YES;
     __block PlayerIssue issue = PlayerIssueNone;
     
@@ -466,30 +566,128 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         if (issue == PlayerIssueNone) issue = i;
         ok = NO;
     };
-       
+
+    AudioDeviceID  deviceID   = [_outputDevice objectID];
+    NSTimeInterval now        = [[NSProcessInfo processInfo] systemUptime];
+    NSTimeInterval retryDelay = 1;
+
+    _outputConfigured = NO;
+
+    // A failed start is held against one HAL object. Unplugging the device and plugging it
+    // back in produces a new one, which is worth trying.
+    //
+    if (_failedStartDevice && (_failedStartDevice == _outputDevice) && (_failedStartDeviceID != deviceID)) {
+        EmbraceLog(@"Player", @"%@ is now object %lu, forgetting the failed start of object %lu",
+            _outputDevice, (unsigned long)deviceID, (unsigned long)_failedStartDeviceID);
+
+        _failedStartDevice   = nil;
+        _failedStartDeviceID = 0;
+    }
+
+    // The rule everything below serves: never take hog mode on a device, or point the output
+    // unit at it, while the system may still be configuring it.
+    //
+    // coreaudiod publishes a device first and then restores its saved format, and it carries
+    // out a sample rate change well after the device starts reporting the new rate. Each of
+    // those pauses every client's IO on the device and resumes it at the end. Take hog mode
+    // in between and coreaudiod resumes the new owner early, then skips the resume at the
+    // end, which leaves this process's IO on the device paused for good: every later start
+    // blocks for 7 seconds and fails with error 35, and only a new HAL object or a new
+    // process clears it. See "Gotchas" in CLAUDE.md.
+    //
+    // Nothing reports that a change is still in flight, so this is a deadline, kept across
+    // passes so that no caller can get around it by starting a fresh pass.
+    //
+    NSTimeInterval settleDeadline = _outputSettleDeadline;
+    NSTimeInterval arrivalTime    = [_outputDevice arrivalTime];
+
+    if (arrivalTime) {
+        settleDeadline = MAX(settleDeadline, arrivalTime + sGetOutputSettleInterval());
+    }
+
     if (![_outputDevice isConnected]) {
         raiseIssue(PlayerIssueDeviceMissing);
+
+    } else if (_failedStartDevice && (_failedStartDevice == _outputDevice)) {
+        raiseIssue(PlayerIssueErrorStartingOutputDevice);
+
+    } else if (now < settleDeadline) {
+        raiseIssue(PlayerIssueDeviceNotReady);
+        retryDelay = (settleDeadline - now) + 0.01;
 
     } else if ([_outputDevice isHoggedByAnotherProcess]) {
         raiseIssue(PlayerIssueDeviceHoggedByOtherProcess);
     }
 
     _hadChangeDuringPlayback = NO;
+
+    // In neither of these states is the device ours to touch. For a failed start that also
+    // means hog mode stays where it is, so nothing else starts coming out of the device
+    // while the alert is up.
+    //
+    BOOL leaveDeviceAlone = (issue == PlayerIssueErrorStartingOutputDevice) ||
+                            (issue == PlayerIssueDeviceNotReady);
+
+    if (!leaveDeviceAlone) {
+        [_engine stopHardware];
     
-    [_engine stopHardware];
-    
-    for (HugAudioDevice *device in [HugAudioDevice allDevices]) {
-        [device releaseHogMode];
+        for (HugAudioDevice *device in [HugAudioDevice allDevices]) {
+            [device releaseHogMode];
+        }
     }
-    
 
-    AudioDeviceID deviceID = [_outputDevice objectID];
-    
     if (ok) {
-        [_outputDevice setNominalSampleRate:_outputSampleRate];
+        double currentRate = [_outputDevice nominalSampleRate];
 
-        if (!_outputSampleRate || ([_outputDevice nominalSampleRate] != _outputSampleRate)) {
+        if (!_outputSampleRate) {
             raiseIssue(PlayerIssueErrorConfiguringSampleRate);
+
+        } else if (currentRate != _outputSampleRate) {
+            BOOL isOffered = [[_outputDevice availableSampleRates] containsObject:@(_outputSampleRate)];
+
+            BOOL isWaiting = _outputRateChangePending &&
+                             (_outputRateChangeTarget == _outputSampleRate) &&
+                             ((now - _outputRateChangeTime) < sOutputRateChangeTimeout);
+
+            if (!isOffered) {
+                raiseIssue(PlayerIssueErrorConfiguringSampleRate);
+
+            } else if (isWaiting) {
+                raiseIssue(_outputRateChangeTimedOut ? PlayerIssueErrorConfiguringSampleRate : PlayerIssueDeviceNotReady);
+
+            } else {
+                // Asked for once and then waited on. The change is carried out later, and
+                // asking again while it is can only queue a second one behind it.
+                //
+                _outputRateChangeTimedOut = _outputRateChangePending && (_outputRateChangeTarget == _outputSampleRate);
+
+                EmbraceLog(@"Player", @"changing sample rate of %@ from %g to %g%@", _outputDevice,
+                    currentRate, _outputSampleRate, _outputRateChangeTimedOut ? @" again, the first request had no effect" : @"");
+
+                [_outputDevice setNominalSampleRate:_outputSampleRate];
+
+                _outputRateChangePending = YES;
+                _outputRateChangeTarget  = _outputSampleRate;
+                _outputRateChangeTime    = now;
+
+                raiseIssue(_outputRateChangeTimedOut ? PlayerIssueErrorConfiguringSampleRate : PlayerIssueDeviceNotReady);
+            }
+
+        } else if (_outputRateChangePending) {
+            // First pass to read back the rate we asked for. That is when the wait starts,
+            // not when it ends: see the rule above.
+            //
+            _outputRateChangePending  = NO;
+            _outputRateChangeTimedOut = NO;
+
+            NSTimeInterval settleInterval = sGetOutputSettleInterval();
+
+            if (settleInterval > 0) {
+                _outputSettleDeadline = now + settleInterval;
+
+                raiseIssue(PlayerIssueDeviceNotReady);
+                retryDelay = settleInterval + 0.01;
+            }
         }
     }
 
@@ -502,6 +700,11 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
     }
 
     if (ok) {
+        if (arrivalTime && (arrivalTime != _reportedArrivalTime)) {
+            _reportedArrivalTime = arrivalTime;
+            EmbraceLog(@"Player", @"taking %@ %.0f ms after it arrived", _outputDevice, (now - arrivalTime) * 1000.0);
+        }
+
         if (_outputHogMode) {
             if ([_outputDevice takeHogModeAndResetVolume:_outputResetsVolume]) {
                 EmbraceLog(@"Player", @"_outputHogMode is YES, took hog mode.");
@@ -534,7 +737,12 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
             HugAudioSettingFrameSize:  @(_outputFrames)
         }];
         
-        if (!ok) raiseIssue(PlayerIssueErrorConfiguringOutputDevice);
+        if (ok) {
+            _outputConfigured   = YES;
+            _configuredDeviceID = deviceID;
+        } else {
+            raiseIssue(PlayerIssueErrorConfiguringOutputDevice);
+        }
     }
 
     if (issue != _issue) {
@@ -547,12 +755,33 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         }
     }
 
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_reconfigureOutput_retry) object:nil];
+
     if (issue == PlayerIssueNone) {
         EmbraceLog(@"Player", @"_reconfigureOutput successful");
-    } else {
-        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_reconfigureOutput_attempt) object:nil];
-        [self performSelector:@selector(_reconfigureOutput_attempt) withObject:nil afterDelay:1];
+        [self _scheduleOutputStartTest];
+
+    } else if (issue != PlayerIssueErrorStartingOutputDevice) {
+        // A failed start is the one issue that another pass cannot clear.
+        [self performSelector:@selector(_reconfigureOutput_retry) withObject:nil afterDelay:retryDelay];
     }
+}
+
+
+// The timer-driven pass. A pass begins by stopping the hardware, so it must never run under
+// a playing track. -play refuses to start while one is pending, which should make this
+// unreachable; it is here because the failure it prevents is a track shown as playing with
+// nothing rendering it.
+//
+- (void) _reconfigureOutput_retry
+{
+    if (_currentTrack) {
+        EmbraceLog(@"Player", @"%@ is current, putting off the output reconfigure", _currentTrack);
+        [self performSelector:@selector(_reconfigureOutput_retry) withObject:nil afterDelay:1];
+        return;
+    }
+
+    [self _reconfigureOutput_attempt];
 }
 
 
@@ -560,8 +789,95 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
 {
     EmbraceLogMethod();
 
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_reconfigureOutput_attempt) object:nil];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_reconfigureOutput_retry) object:nil];
     [self _reconfigureOutput_attempt];
+}
+
+
+#pragma mark - Output Start
+
+// Called when AudioOutputUnitStart has failed on the configured device, from a track start
+// or from the start test.
+//
+- (void) _handleOutputStartFailure
+{
+    _failedStartDevice     = _outputDevice;
+    _failedStartDeviceID   = _configuredDeviceID;
+    _outputStartTestWanted = NO;
+
+    EmbraceLog(@"Player", @"%@ (object %lu) did not start, holding off until it reconnects or is retried",
+        _outputDevice, (unsigned long)_failedStartDeviceID);
+
+    // The pass finds the failure recorded above, raises the issue and leaves the device alone.
+    [self _reconfigureOutput];
+}
+
+
+- (void) _scheduleOutputStartTest
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_runOutputStartTest) object:nil];
+
+    if (_outputStartTestWanted) {
+        [self performSelector:@selector(_runOutputStartTest) withObject:nil afterDelay:sOutputStartTestDelay];
+    }
+}
+
+
+// Finds out whether a newly set up device will start while there is still time to do
+// something about it, instead of at the first track. If our IO on the device has been left
+// paused (see -_reconfigureOutput_attempt), this is where the 7 second block and the alert
+// happen.
+//
+// It runs a moment after the pass rather than at the end of it, because the damage is done
+// by the pass and only shows afterwards: on 2026-11-12 the pause count stuck 198 ms after
+// the pass had returned. It runs again when the device is reconfigured under us.
+//
+- (void) _runOutputStartTest
+{
+    if (!_outputStartTestWanted) return;
+
+    // Playing means a start has already succeeded.
+    if (_currentTrack) {
+        _outputStartTestWanted = NO;
+        return;
+    }
+
+    // Otherwise a pass is pending, and reschedules this when it succeeds.
+    if (!_outputConfigured || (_issue != PlayerIssueNone) || ([_outputDevice objectID] != _configuredDeviceID)) {
+        return;
+    }
+
+    _outputStartTestWanted = NO;
+
+    // Starting a Bluetooth or AirPlay output opens a connection to the far end, which is
+    // more than a test should do, and the fault being looked for has only been seen over USB.
+    //
+    UInt32 transportType = [_outputDevice transportType];
+
+    if ((transportType != kAudioDeviceTransportTypeUSB) &&
+        (transportType != kAudioDeviceTransportTypeThunderbolt) &&
+        (transportType != kAudioDeviceTransportTypeFireWire))
+    {
+        EmbraceLog(@"Player", @"not testing the start of %@, transport is %@", _outputDevice, HugGetStringForFourCharCode(transportType));
+        return;
+    }
+
+    if (_outputStartTestCount >= sOutputStartTestLimit) {
+        EmbraceLog(@"Player", @"not testing the start of %@ again, already tested %ld times since it arrived", _outputDevice, (long)_outputStartTestCount);
+        return;
+    }
+
+    _outputStartTestCount++;
+
+    OSStatus err = [_engine testOutputStart];
+
+    _outputStartTestTime = [[NSProcessInfo processInfo] systemUptime];
+
+    if (err == noErr) {
+        EmbraceLog(@"Player", @"%@ passed the start test", _outputDevice);
+    } else {
+        [self _handleOutputStartFailure];
+    }
 }
 
 
@@ -606,16 +922,24 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
 
     EmbraceLog(@"Player", @"starting %@ at rate %g, effects %@", track, _playbackRate, bypassesEffects ? @"bypassed" : @"active");
 
+    OSStatus startError = noErr;
+
     BOOL ok = [_engine playAudioFile: file
                            startTime: [track startTime]
                             stopTime: [track effectiveStopTime]
                              padding: padding
                                 rate: _playbackRate
-                     bypassesEffects: bypassesEffects];
+                     bypassesEffects: bypassesEffects
+                    outputStartError: &startError];
 
     if (!ok) {
         EmbraceLog(@"Player", @"Couldn't play %@", file);
         [self hardStop];
+
+        // After -hardStop, so that listeners hear that we stopped before they hear why.
+        if (startError != noErr) {
+            [self _handleOutputStartFailure];
+        }
     }
 
     [self _sendDistributedNotification];
@@ -683,13 +1007,26 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
 }
 
 
-- (void) play
+- (BOOL) play
 {
     EmbraceLog(@"Player", @"-play");
 
-    if (_currentTrack) return;
+    if (_currentTrack) return YES;
 
     [self _reconfigureOutput];
+
+    // Going ahead would start a track on an output this pass did not set up, and the retry
+    // the pass scheduled would then stop the hardware under it. Not every caller looks at
+    // -issue first: the cortina timer and AppleScript come straight here.
+    //
+    if (!_outputConfigured) {
+        EmbraceLog(@"Player", @"-play refused, the output is not ready (issue %ld)", (long)_issue);
+        return NO;
+    }
+
+    // The start that follows is the test.
+    _outputStartTestWanted = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_runOutputStartTest) object:nil];
 
     [self playNextTrack];
     
@@ -700,6 +1037,29 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         }
         
         [self _takePowerAssertions];
+    }
+
+    return (_currentTrack != nil);
+}
+
+
+- (void) retryOutputStart
+{
+    EmbraceLog(@"Player", @"-retryOutputStart");
+
+    if (_currentTrack) return;
+
+    _failedStartDevice     = nil;
+    _failedStartDeviceID   = 0;
+    _outputStartTestWanted = YES;
+    _outputStartTestCount  = 0;
+
+    [self _reconfigureOutput];
+
+    // Asked for, so now and not after the usual wait.
+    if (_outputConfigured) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_runOutputStartTest) object:nil];
+        [self _runOutputStartTest];
     }
 }
 
@@ -886,7 +1246,7 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
                     hogMode: (BOOL) hogMode
                resetsVolume: (BOOL) resetsVolume
 {
-    EmbraceLog(@"Player", @"updateOutputDevice:%@ sampleRate:%lf frames:%lu hogMode:%ld", self, sampleRate, (unsigned long)frames, (long)hogMode);
+    EmbraceLog(@"Player", @"updateOutputDevice:%@ sampleRate:%lf frames:%lu hogMode:%ld", outputDevice, sampleRate, (unsigned long)frames, (long)hogMode);
 
     if (_outputDevice       != outputDevice ||
         _outputSampleRate   != sampleRate   ||
@@ -895,10 +1255,20 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         _outputResetsVolume != resetsVolume)
     {
         if (_outputDevice != outputDevice) {
-            [_outputDevice removeObserver:self forKeyPath:@"connected"];
+            [_outputDevice removeObserver:self forKeyPath:@"objectID"];
             
             _outputDevice = outputDevice;
-            [_outputDevice addObserver:self forKeyPath:@"connected" options:0 context:NULL];
+            [_outputDevice addObserver:self forKeyPath:@"objectID" options:(NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew) context:NULL];
+
+            // What was pending was pending on the previous device. This one keeps its own
+            // arrival time, and has yet to be started by us.
+            //
+            _outputSettleDeadline     = 0;
+            _outputRateChangePending  = NO;
+            _outputRateChangeTimedOut = NO;
+
+            _outputStartTestWanted = YES;
+            _outputStartTestCount  = 0;
         }
 
         _outputSampleRate   = sampleRate;
