@@ -295,6 +295,19 @@ line).
   and all of the track is left. The page counts on from there by itself, less `age`, and rounds as
   `-[Player _handleEngineUpdate]` does, so that the two clocks agree. In the row it stands where
   the length was, and the length where `r2` was.
+- **A phone has only the end times it is sent.** Command-T works them out anew on the Mac; a tap on
+  a phone, or Option held over a row, shows the `estimatedEndTime` there is. So
+  `-[SetlistController _calculateStartAndEndTimes]` runs as each track gets going
+  (`-playerDidTick:`), at once when the list or the auto gap changes, half a second after a speed,
+  Ignore Auto Gap, a mark, a preference or a cortina's timer called off, and ten seconds after a
+  track's length becomes known. It has to follow what the player does, which is in three places:
+  the gap in `-player:getNextTrack:getPadding:` and `-[Player playNextTrack]`, the speed in the
+  track, and the cortina's timer, which runs from when the cortina becomes the current track and
+  not from when it is heard, and lets the next track start ten seconds after the fade began,
+  without a gap. A cortina with less than the five seconds of its fade left when that begins is
+  over at about the same moment either way. At normal speed its own end mostly comes first (four
+  times in five or more), and the next track follows after its gap, which is what the estimate
+  assumes; slowed down, mostly the fade.
 - **Play and Stop are not on the undo list.** A stopped track is marked as played by the app;
   marking it as not played and pressing Play is how to start it again, from a phone as on
   the Mac. `stop` during a fade is harmless: `-fadeStop` ignores it.

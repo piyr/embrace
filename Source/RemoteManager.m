@@ -499,7 +499,8 @@ static NSString *sGetNameOfPage(NSData *page)
             if (endTime >= (60 * 60 * 24 * 7)) {
                 NSDate *date = [track estimatedEndTimeDate];
 
-                // The estimate knows nothing of fades, and what is left in the status does.
+                // The estimate knows nothing of a fade by Stop, and may be older than a cortina's.
+                // What is left in the status goes by both.
                 if (status == TrackStatusPreparing || status == TrackStatusPlaying) {
                     NSDate *fadeEndDate = [[self _setlistController] fadeEndDate];
                     if (fadeEndDate) date = [date earlierDate:fadeEndDate];

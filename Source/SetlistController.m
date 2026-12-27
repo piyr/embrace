@@ -38,6 +38,20 @@ static NSString * const sFadeStopPreviousVolumeDelay = @"fade-stop-previous-volu
 static NSInteger sAutoGapMinimum = 0;
 static NSInteger sAutoGapMaximum = 16;
 
+// From when the fade of a cortina starts until the next track does.
+static const NSTimeInterval sCortinaResumeInterval = 10.0;
+
+
+static BOOL sIsCortina(Track *track)
+{
+    NSString *genre = [track genre];
+
+    // -caseInsensitiveCompare: on a nil genre returns 0, which is NSOrderedSame, so the
+    // length check is what rules out a track with no genre -- and no track at all.
+    //
+    return [genre length] && ([genre caseInsensitiveCompare:@"Cortina"] == NSOrderedSame);
+}
+
 
 @interface SetlistController () <NSTableViewDelegate, NSTableViewDataSource, NSMenuItemValidation, PlayerListener, PlayerTrackProvider, ApplicationEventListener, SetlistSliderDragDelegate>
 
@@ -83,6 +97,8 @@ static NSInteger sAutoGapMaximum = 16;
     double     _volumeBeforeKeyboard;
     BOOL       _confirmStop;
     BOOL       _willCalculateStartAndEndTimes;
+    BOOL       _willCalculateStartAndEndTimesSoon;
+    __weak Track *_startedTrack;
 
     NSTimer   *_cortinaStopTimer;
     NSTimer   *_cortinaPlayTimer;
@@ -354,6 +370,9 @@ static NSInteger sAutoGapMaximum = 16;
     }
     
     [window display];
+
+    // When a cortina is faded out is one of them.
+    [self _calculateStartAndEndTimesSoon];
 }
 
 
@@ -504,68 +523,124 @@ static NSInteger sAutoGapMaximum = 16;
 }
 
 
+// How long it is silent before a track that follows another one by itself. The rules are those of
+// -player:getNextTrack:getPadding: and of -[Player playNextTrack].
+//
+- (NSTimeInterval) _gapBetweenTrack:(Track *)lastTrack andTrack:(Track *)track
+{
+    if (!lastTrack || [lastTrack ignoresAutoGap] || [lastTrack error]) return 0;
+
+    NSTimeInterval minimumSilence = [self minimumSilenceBetweenTracks];
+
+    NSTimeInterval gap = minimumSilence - [track silenceAtStart];
+    if (gap < 0) gap = 0;
+
+    if (minimumSilence > 0 && gap == 0) {
+        gap = 1.0;
+    }
+
+    return gap;
+}
+
+
 - (void) _calculateStartAndEndTimes
 {
-    _willCalculateStartAndEndTimes = NO;
+    _willCalculateStartAndEndTimes     = NO;
+    _willCalculateStartAndEndTimesSoon = NO;
 
     Player *player = [Player sharedInstance];
 
-    NSTimeInterval now = [player isPlaying] ? [NSDate timeIntervalSinceReferenceDate] : 0.0;
-    NSTimeInterval time = 0;
+    // For a few seconds after a cortina was faded out nothing plays, but the next track is on its way.
+    NSDate *resumeDate = [player isPlaying] ? nil : [_cortinaPlayTimer fireDate];
 
+    NSTimeInterval now = ([player isPlaying] || resumeDate) ? [NSDate timeIntervalSinceReferenceDate] : 0.0;
+
+    // When the next track takes over, in seconds from now, and from which one. From a cortina that
+    // was faded out it does so without a gap, but not at once.
+    NSTimeInterval time = resumeDate ? [resumeDate timeIntervalSinceNow] : 0;
     Track *lastTrack = nil;
 
     for (Track *track in [[self tracksController] tracks]) {
-        NSTimeInterval endTime = 0;
-
         TrackStatus status = [track trackStatus];
-        
+
+        // Both from `time`: when the track is over by itself, and when its fade starts if it has one.
+        NSTimeInterval length    = 0;
+        NSTimeInterval fadeStart = HUGE_VAL;
+
+        NSTimeInterval expectedDuration = [track expectedDuration];
+
         if (status == TrackStatusPlayed) {
             continue;
 
-        } else if (status == TrackStatusPreparing || status == TrackStatusPlaying) {
-            if ([track isEqual:[player currentTrack]]) {
-                NSTimeInterval expectedDuration = [track expectedDuration];
-                NSTimeInterval remaining = (status == TrackStatusPreparing) ? [track playDuration] : [player timeRemaining];
-                
-                if (expectedDuration) {
-                    remaining = expectedDuration - [player timeElapsed];
-                    if (remaining < 0) remaining = 0;
-                }
-
-                time += remaining;
-                endTime = now + time;
-            }
-
         } else if (status == TrackStatusQueued) {
-            NSTimeInterval duration = [track expectedDuration];
-            if (!duration) duration = [track playDuration];
+            NSTimeInterval duration = expectedDuration;
+            if (!duration) duration = [track playDuration] / [track playbackRate];
 
-            time += duration;
-            endTime = now + time;
-            
-            if (lastTrack) {
-                NSTimeInterval padding = 0;
+            length = [self _gapBetweenTrack:lastTrack andTrack:track] + duration;
 
-                NSTimeInterval minimumSilence = [self minimumSilenceBetweenTracks];
-
-                NSTimeInterval nextTrackSilence = [track silenceAtStart];
-                padding = minimumSilence - nextTrackSilence;
-                if (padding < 0) padding = 0;
-                
-                if (minimumSilence > 0 && padding == 0) {
-                    padding = 1.0;
-                }
-
-                time += padding;
+            // The timer runs from when the track is the current one, so the gap counts too.
+            if (sIsCortina(track)) {
+                fadeStart = [[Preferences sharedInstance] cortinaFadeInterval];
             }
+
+        } else if ([track isEqual:[player currentTrack]]) {
+            double rate = [player playbackRate];
+
+            // Below zero in the gap before the track.
+            NSTimeInterval elapsed   = [player timeElapsed];
+            NSTimeInterval remaining = (status == TrackStatusPreparing) ? [track playDuration] : [player timeRemaining];
+
+            if (expectedDuration) {
+                length = expectedDuration - (elapsed / rate);
+                if (length < 0) length = 0;
+            } else {
+                length = (remaining - MIN(elapsed, 0)) / rate;
+            }
+
+            if (_cortinaStopTimer) {
+                fadeStart = [[_cortinaStopTimer fireDate] timeIntervalSinceNow];
+
+            } else if (_cortinaPlayTimer) {
+                NSTimeInterval resume = [[_cortinaPlayTimer fireDate] timeIntervalSinceNow];
+
+                // It outlasts its cortina when that was over before its fade was. If this is another
+                // cortina, it is given a timer of its own only once this one has fired.
+                if ([player fadeEndDate]) {
+                    fadeStart = resume - sCortinaResumeInterval;
+                } else if (sIsCortina(track)) {
+                    fadeStart = resume + [[Preferences sharedInstance] cortinaFadeInterval];
+                }
+            }
+
+        } else {
+            lastTrack = track;
+            continue;
         }
-        
+
+        // One that is over before its fade is gives way to the next like any other, as a rule: the
+        // fade is then cut to what is left of it, and which of the two ends comes first is chance.
+        BOOL isFaded = (fadeStart + PlayerFadeDuration) < length;
+
+        NSTimeInterval endTime = now + time + (isFaded ? (fadeStart + PlayerFadeDuration) : length);
+
         if (endTime) {
             [track setEstimatedEndTime:endTime];
         }
 
-        lastTrack = track;
+        time     += isFaded ? (fadeStart + sCortinaResumeInterval) : length;
+        lastTrack = isFaded ? nil : track;
+    }
+}
+
+
+// For what may be one of several changes in a row, or comes in the middle of something else. One that
+// is waiting is not put off: a speed glides for three seconds, and says so all the way.
+//
+- (void) _calculateStartAndEndTimesSoon
+{
+    if (!_willCalculateStartAndEndTimesSoon) {
+        [self performSelector:@selector(_calculateStartAndEndTimes) withObject:nil afterDelay:0.5];
+        _willCalculateStartAndEndTimesSoon = YES;
     }
 }
 
@@ -648,12 +723,8 @@ static NSInteger sAutoGapMaximum = 16;
         [self _cancelCortinaTimers];
 
         Track *currentTrack = [[Player sharedInstance] currentTrack];
-        NSString *genre = [currentTrack genre];
 
-        // -caseInsensitiveCompare: on a nil genre returns 0, which is NSOrderedSame, so the
-        // length check is what rules out a track with no genre -- and no track at all.
-        //
-        if ([genre length] && ([genre caseInsensitiveCompare:@"Cortina"] == NSOrderedSame)) {
+        if (sIsCortina(currentTrack)) {
             // Read at arm time, so changing the preference during a cortina does not move a
             // deadline the DJ is already mixing against. It takes effect on the next one.
             //
@@ -701,7 +772,7 @@ static NSInteger sAutoGapMaximum = 16;
 
     [[Player sharedInstance] fadeStop];
 
-    _cortinaPlayTimer = [NSTimer scheduledTimerWithTimeInterval:10.0 target:self selector:@selector(_handleCortinaPlayTimer:) userInfo:nil repeats:NO];
+    _cortinaPlayTimer = [NSTimer scheduledTimerWithTimeInterval:sCortinaResumeInterval target:self selector:@selector(_handleCortinaPlayTimer:) userInfo:nil repeats:NO];
 }
 
 - (void) _handleCortinaPlayTimer:(NSTimer *)timer
@@ -722,6 +793,7 @@ static NSInteger sAutoGapMaximum = 16;
         // leaves state alone while _isAutoFadingCortina is set. Arm it now.
         //
         [self _checkCortinaStatus];
+        [self _calculateStartAndEndTimesSoon];
         return;
     }
 
@@ -747,6 +819,9 @@ static NSInteger sAutoGapMaximum = 16;
     } else if ((issue != PlayerIssueNone) && (issue != PlayerIssueErrorStartingOutputDevice)) {
         [self performSelector:@selector(_showIssueAlertUnprompted) withObject:nil afterDelay:0];
     }
+
+    // They were counting on it. Now, since later would be after the alert.
+    [self _calculateStartAndEndTimes];
 }
 
 - (IBAction) cancelCortinaTimerForTrack:(id)sender
@@ -755,6 +830,8 @@ static NSInteger sAutoGapMaximum = 16;
     if ([sender isEqual:currentTrack]) {
         [self _cancelCortinaTimers];
         _isAutoFadingCortina = NO;
+
+        [self _calculateStartAndEndTimesSoon];
     }
 }
 
@@ -1129,6 +1206,8 @@ static NSInteger sAutoGapMaximum = 16;
     [self _cancelCortinaTimers];
     _isAutoFadingCortina = NO;
 
+    [self _calculateStartAndEndTimesSoon];
+
     PlaybackAction action = [self preferredPlaybackAction];
 
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(_clearConfirmStop) object:nil];
@@ -1268,6 +1347,7 @@ static NSInteger sAutoGapMaximum = 16;
 {
     if ([self _playbackSpeedTargetsSelection]) {
         [[self tracksController] adjustPlaybackRateForSelectedTracksBy:delta];
+        [self _calculateStartAndEndTimesSoon];
     } else {
         [[Player sharedInstance] setPlaybackRate:([[Player sharedInstance] playbackRate] + delta)];
     }
@@ -1280,6 +1360,7 @@ static NSInteger sAutoGapMaximum = 16;
 
     if ([self _playbackSpeedTargetsSelection]) {
         [[self tracksController] setPlaybackRateForSelectedTracks:TrackPlaybackRateNormal];
+        [self _calculateStartAndEndTimesSoon];
     } else {
         [[Player sharedInstance] setPlaybackRate:TrackPlaybackRateNormal];
     }
@@ -1361,6 +1442,7 @@ static NSInteger sAutoGapMaximum = 16;
     EmbraceLogMethod();
     [[self tracksController] toggleIgnoreAutoGap:self];
     [self _updatePlayButton];
+    [self _calculateStartAndEndTimesSoon];
 }
 
 
@@ -1369,6 +1451,7 @@ static NSInteger sAutoGapMaximum = 16;
     EmbraceLogMethod();
     [[self tracksController] toggleMarkAsPlayed:self];
     [self _updatePlayButton];
+    [self _calculateStartAndEndTimesSoon];
 }
 
 
@@ -1393,6 +1476,7 @@ static NSInteger sAutoGapMaximum = 16;
 {
     EmbraceLogMethod();
     [[self tracksController] changePlaybackRate:sender];
+    [self _calculateStartAndEndTimesSoon];
 }
 
 
@@ -1578,6 +1662,8 @@ static NSInteger sAutoGapMaximum = 16;
         [[self meterView] setMetering:NO];
     }
 
+    _startedTrack = nil;
+
     [self _updatePlayButton];
     [self _calculateStartAndEndTimes];
 }
@@ -1586,6 +1672,7 @@ static NSInteger sAutoGapMaximum = 16;
 - (void) player:(Player *)player didUpdatePlaybackRate:(double)rate
 {
     [[self tracksController] updatePlayingTrackCell];
+    [self _calculateStartAndEndTimesSoon];
 }
 
 
@@ -1611,6 +1698,8 @@ static NSInteger sAutoGapMaximum = 16;
 {
     [self _cancelCortinaTimers];
     _isAutoFadingCortina = NO;
+
+    [self _calculateStartAndEndTimes];
 
     NSString *messageText = NSLocalizedString(@"Another application interrupted playback.", nil);
 
@@ -1681,6 +1770,15 @@ static NSInteger sAutoGapMaximum = 16;
                         rightMeterData:[player rightMeterData]];
     
     [self _updatePlayButton];
+
+    // Anew as each track gets going: its gap and its speed are known by then, and what the last
+    // one took more or less than was thought. A phone has nothing but these times to go by.
+    Track *currentTrack = [player currentTrack];
+
+    if (([currentTrack trackStatus] == TrackStatusPlaying) && (currentTrack != _startedTrack)) {
+        _startedTrack = currentTrack;
+        [self _calculateStartAndEndTimes];
+    }
 }
 
 

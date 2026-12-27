@@ -49,10 +49,13 @@ A cortina is the short non-tango cut between tandas. CloseEmbrace treats tracks 
 `Cortina` specially.
 
 - **Auto-fade.** When a cortina starts, a timer arms. When it fires, the cortina fades out over
-  five seconds, playback pauses for ten seconds, and the next track starts. The interval is
+  five seconds, and after five more of silence the next track starts. The interval is
   **Fade cortinas after** in Preferences > Advanced (default 80 seconds, range 5 to 600). While
   the timer is armed a stop button appears beside the cortina's duration; clicking it, or the
   play/pause button, cancels the automation.
+- **End times.** The time at which a track is expected to end (**View > Reveal End Time**, ⌘T, or a
+  tap on the phone remote) allows for the cortinas that will be faded out before it, as well as for
+  the speed of each track and for the auto gap as it is set at the time.
 - **Effects bypass.** Tracks in the genres listed under **Bypass effects for** in Preferences >
   Advanced (default `Cortina`) play with the effect chain bypassed, so an EQ tuned for old tango
   transfers does not colour modern cortina material. The bypass is switched at the track boundary
