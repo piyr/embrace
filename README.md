@@ -96,10 +96,10 @@ CloseEmbrace can serve a page that shows the set list on a phone and lets it wor
 a DJ reaches for during a set. Nothing is installed on the phone: it opens a link.
 
 - It is off until switched on in **CloseEmbrace > Phone Remote…** (⌘L), which shows a QR code for
-  the phone to scan. The phone has to be on the same network as the Mac. Where a venue's Wi-Fi
-  keeps devices apart, joining the Mac to the phone's own hotspot works. The link carries a
-  key, and **New Link…** replaces it. The connection is not encrypted, so it is for a network you
-  trust.
+  the phone to scan. Then it stays on, also the next time the app is opened, until it is switched
+  off there. The phone has to be on the same network as the Mac. Where a venue's Wi-Fi keeps
+  devices apart, joining the Mac to the phone's own hotspot works. The link carries a key, and
+  **New Link…** replaces it. The connection is not encrypted, so it is for a network you trust.
 - The page shows the set list in the Mac's light or dark appearance, in type large enough to read
   at arm's length. A track has the lines it has on the Mac, except that orchestra and singer go by
   their last names, and one who is both is named once. (Groups, and the artists of cortinas, keep
