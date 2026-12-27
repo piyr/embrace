@@ -36,6 +36,8 @@ typedef NS_ENUM(NSInteger, PlayerInterruptionReason) {
 
 extern volatile NSInteger PlayerShouldUseCrashPad;
 
+extern const NSTimeInterval PlayerFadeDuration;   // Of -fadeStop
+
 @interface Player : NSObject
 
 + (instancetype) sharedInstance;
@@ -93,6 +95,9 @@ extern volatile NSInteger PlayerShouldUseCrashPad;
 // Playback properties
 @property (nonatomic, readonly) NSTimeInterval timeElapsed;
 @property (nonatomic, readonly) NSTimeInterval timeRemaining;
+
+// When the fade-out that is under way will have ended the track. Nil without one.
+@property (nonatomic, readonly) NSDate *fadeEndDate;
 
 @property (nonatomic, readonly) HugMeterData *leftMeterData;
 @property (nonatomic, readonly) HugMeterData *rightMeterData;

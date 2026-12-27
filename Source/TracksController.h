@@ -47,6 +47,24 @@ extern NSString *EmbraceQueuedTrackPasteboardType;
 - (NSDragOperation) validateDrop:(id <NSDraggingInfo>)info proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)dropOperation;
 - (BOOL) acceptDrop:(id <NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 
+// Moves a run of neighbouring tracks to just before another track, or to the end of the list
+// when beforeTrack is nil, without a drag. The rules are the ones a drag within the list
+// follows: only tracks that have not started may move, and only to a place in front of
+// another such track or to the end. -moveTracks:beforeTrack: returns NO, having changed
+// nothing, when the move is not allowed or would leave the tracks where they are.
+- (BOOL) canMoveTracks:(NSArray<Track *> *)tracks beforeTrack:(Track *)beforeTrack;
+- (BOOL) moveTracks:(NSArray<Track *> *)tracks beforeTrack:(Track *)beforeTrack;
+
+// YES from the moment rows of the list are picked up until they are dropped or let go.
+@property (nonatomic, readonly, getter=isDragInProgress) BOOL dragInProgress;
+
+// Marks tracks as played or as unplayed without a selection, by the rules the Mark as Played
+// menu item follows: nothing is playing, the tracks are next to each other, and they sit at
+// the line between what has played and what has not. Returns NO, having changed nothing,
+// when that is not so or when the tracks are already as asked.
+- (BOOL) canMarkTracks:(NSArray<Track *> *)tracks asPlayed:(BOOL)played;
+- (BOOL) markTracks:(NSArray<Track *> *)tracks asPlayed:(BOOL)played;
+
 - (void) didFinishTrack:(Track *)finishedTrack;
 - (void) updatePlayingTrackCell;
 

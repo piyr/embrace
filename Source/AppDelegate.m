@@ -21,6 +21,8 @@
 
 #import "MusicAppManager.h"
 #import "ScriptsManager.h"
+#import "RemoteManager.h"
+#import "RemoteWindowController.h"
 #import "HugAudioDevice.h"
 
 #import "WorkerService.h"
@@ -68,6 +70,7 @@
 - (IBAction) showSetlistWindow:(id)sender;
 - (IBAction) showEffectsWindow:(id)sender;
 - (IBAction) showPreferences:(id)sender;
+- (IBAction) showPhoneRemote:(id)sender;
 - (IBAction) showCurrentTrack:(id)sender;
 
 - (IBAction) sendFeedback:(id)sender;
@@ -94,6 +97,7 @@
     EffectsController      *_effectsController;
     NSWindowController     *_currentTrackController;
     PreferencesController  *_preferencesController;
+    RemoteWindowController *_remoteWindowController;
 
 #if DEBUG
     DebugController        *_debugController;
@@ -237,6 +241,33 @@
         [rebuildItem setTarget:self];
         [controlsMenu addItem:rebuildItem];
     }
+
+    // Under Preferences in the app menu, since it is one.
+    for (NSMenuItem *topItem in [[NSApp mainMenu] itemArray]) {
+        NSMenu *submenu = [topItem submenu];
+        NSInteger preferencesIndex = NSNotFound;
+
+        for (NSMenuItem *subItem in [submenu itemArray]) {
+            if ([subItem action] == @selector(showPreferences:)) {
+                preferencesIndex = [submenu indexOfItem:subItem];
+                break;
+            }
+        }
+
+        if (preferencesIndex != NSNotFound) {
+            NSMenuItem *remoteItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Phone Remote\u2026", nil)
+                                                                action:@selector(showPhoneRemote:)
+                                                         keyEquivalent:@"l"];
+            [remoteItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+            [remoteItem setTarget:self];
+            [submenu insertItem:remoteItem atIndex:(preferencesIndex + 1)];
+
+            break;
+        }
+    }
+
+    // Starts listening if it was left on. After the set list exists, which it reads.
+    [RemoteManager sharedInstance];
 
     EmbraceLog(@"Hello", @"Embrace finished launching at %@", [NSDate date]);
 
@@ -1114,6 +1145,23 @@
     }
 
     [_preferencesController showWindow:self];
+}
+
+
+- (IBAction) showPhoneRemote:(id)sender
+{
+    EmbraceLogMethod();
+
+    if (!_remoteWindowController) {
+        _remoteWindowController = [[RemoteWindowController alloc] init];
+    }
+
+    // As with the shortcuts of the other windows, the one that brings it puts it away again.
+    if ([[_remoteWindowController window] isKeyWindow]) {
+        [_remoteWindowController close];
+    } else {
+        [_remoteWindowController showWindow:self];
+    }
 }
 
 

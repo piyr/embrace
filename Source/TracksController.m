@@ -415,6 +415,112 @@ static void sCollectM3UPlaylistURL(NSURL *inURL, NSMutableArray *results, NSInte
 }
 
 
+#pragma mark - Moving
+
+// One row of a move. Callers wrap this in -beginUpdates and -endUpdates and announce the
+// change themselves.
+- (void) _moveTrack:(Track *)track fromIndex:(NSInteger)fromIndex toIndex:(NSInteger)toIndex
+{
+    [_tableView moveRowAtIndex:fromIndex toIndex:toIndex];
+    [_tracks removeObjectAtIndex:fromIndex];
+    [_tracks insertObject:track atIndex:toIndex];
+}
+
+
+// Moves the rows at these indexes so that they sit together above `row`, keeping their order.
+// Rows that come from above the drop point each leave a gap behind them, which is what the
+// two offsets keep track of.
+- (void) _moveTracksAtIndexes:(NSIndexSet *)indexes toRow:(NSInteger)row
+{
+    __block NSInteger oldIndexOffset = 0;
+    __block NSInteger newIndexOffset = 0;
+
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger oldIndex, BOOL *stop) {
+        BOOL      isAbove   = (NSInteger)oldIndex < row;
+        NSInteger fromIndex = isAbove ? (oldIndex + oldIndexOffset) : oldIndex;
+        NSInteger toIndex   = isAbove ? (row - 1) : (row + newIndexOffset);
+
+        // Looked up where it is taken from. Anywhere else, a drop between the dragged rows would
+        // put one track in twice and lose another.
+        Track *track = [self trackAtIndex:fromIndex];
+        if (!track) return;
+
+        if (isAbove) { oldIndexOffset--; } else { newIndexOffset++; }
+
+        [self _moveTrack:track fromIndex:fromIndex toIndex:toIndex];
+    }];
+}
+
+
+// The rows of these tracks, or nil unless every one of them is in the list.
+- (NSIndexSet *) _indexesOfTracks:(NSArray<Track *> *)tracks
+{
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+
+    for (Track *track in tracks) {
+        NSUInteger index = [_tracks indexOfObjectIdenticalTo:track];
+        if (index == NSNotFound) return nil;
+
+        [indexes addIndex:index];
+    }
+
+    return ([indexes count] == [tracks count]) ? indexes : nil;
+}
+
+
+- (BOOL) isDragInProgress
+{
+    return _draggedIndexSet != nil;
+}
+
+
+- (BOOL) canMoveTracks:(NSArray<Track *> *)tracks beforeTrack:(Track *)beforeTrack
+{
+    // A drag is under way in the list itself. It remembers the rows it picked up by index,
+    // so nothing else may move rows until it has been dropped.
+    if ([self isDragInProgress]) return NO;
+
+    NSIndexSet *indexes = [self _indexesOfTracks:tracks];
+    if (![indexes count] || ![self _isIndexSetContiguous:indexes]) return NO;
+
+    for (Track *track in tracks) {
+        if ([track trackStatus] != TrackStatusQueued) return NO;
+    }
+
+    // -validateDrop:... accepts a drop above a queued track or below the last row.
+    if (beforeTrack) {
+        if ([tracks containsObject:beforeTrack]) return NO;
+        if (![_tracks containsObject:beforeTrack]) return NO;
+        if ([beforeTrack trackStatus] != TrackStatusQueued) return NO;
+    }
+
+    return YES;
+}
+
+
+- (BOOL) moveTracks:(NSArray<Track *> *)tracks beforeTrack:(Track *)beforeTrack
+{
+    if (![self canMoveTracks:tracks beforeTrack:beforeTrack]) return NO;
+
+    NSIndexSet *indexes = [self _indexesOfTracks:tracks];
+    NSInteger   row     = beforeTrack ? [_tracks indexOfObjectIdenticalTo:beforeTrack] : [_tracks count];
+
+    // Above any of them, or above the track after the last of them, is where they already are.
+    if ((row >= (NSInteger)[indexes firstIndex]) && (row <= (NSInteger)([indexes lastIndex] + 1))) return NO;
+
+    EmbraceLog(@"TracksController", @"Moving tracks from %@ to %ld without a drag", indexes, (long)row);
+
+    [[self tableView] beginUpdates];
+
+    [self _moveTracksAtIndexes:indexes toRow:row];
+    [self _didModifyTracksIsAddition:NO];
+
+    [[self tableView] endUpdates];
+
+    return YES;
+}
+
+
 #pragma mark - Dragging
 
 - (void) _updateDragCacheWithPasteboard:(NSPasteboard *)pasteboard
@@ -605,30 +711,7 @@ static void sCollectM3UPlaylistURL(NSURL *inURL, NSMutableArray *results, NSInte
         } else if (dragOperation == NSDragOperationGeneric) {
             EmbraceLog(@"TracksController", @"Moving track from %@ to %ld", _draggedIndexSet, row);
 
-            __block NSInteger oldIndexOffset = 0;
-            __block NSInteger newIndexOffset = 0;
-
-            [_draggedIndexSet enumerateIndexesUsingBlock:^(NSUInteger oldIndex, BOOL *stop) {
-                Track *track = [self trackAtIndex:(oldIndex + oldIndexOffset)];
-                
-                if (track) {
-                    NSInteger toIndex, fromIndex;
-
-                    if (oldIndex < row) {
-                        fromIndex = oldIndex + oldIndexOffset;
-                        toIndex   = row - 1;
-                        oldIndexOffset--;
-                    } else {
-                        fromIndex = oldIndex;
-                        toIndex = row + newIndexOffset;
-                        newIndexOffset++;
-                    }
-
-                    [_tableView moveRowAtIndex:fromIndex toIndex:toIndex];
-                    [_tracks removeObjectAtIndex:fromIndex];
-                    [_tracks insertObject:track atIndex:toIndex];
-                }
-            }];
+            [self _moveTracksAtIndexes:_draggedIndexSet toRow:row];
         }
 
         [self _didModifyTracksIsAddition:NO];
@@ -958,31 +1041,83 @@ static void sCollectM3UPlaylistURL(NSURL *inURL, NSMutableArray *results, NSInte
 }
 
 
-- (BOOL) _validateToggleMarkAsPlayedWithMenuItem:(NSMenuItem *)menuItem
+// Whether these rows can be marked as played or unplayed: nothing is playing, they are next
+// to each other, and they sit at the line between what has played and what has not, so that
+// marking them moves that line and leaves one line.
+- (BOOL) _canMarkRowIndexes:(NSIndexSet *)rows
 {
-    [menuItem setState:[self _controlStateForToggleMarkAsPlayed]];
-
     if ([[Player sharedInstance] currentTrack]) {
         return NO;
     }
 
-    NSIndexSet *selectedRows = [[self tableView] selectedRowIndexes];
-
-    if (![self _isIndexSetContiguous:selectedRows]) {
+    if (![self _isIndexSetContiguous:rows]) {
         return NO;
     }
 
-    NSInteger firstSelectedRow = [selectedRows firstIndex];
-    NSInteger lastSelectedRow  = [selectedRows lastIndex];
-    NSInteger count            = [_tracks count];
+    NSInteger firstRow = [rows firstIndex];
+    NSInteger lastRow  = [rows lastIndex];
+    NSInteger count    = [_tracks count];
     
-    Track *previousTrack = firstSelectedRow      > 0       ? [_tracks objectAtIndex:(firstSelectedRow - 1)] : nil;
-    Track *nextTrack     = (lastSelectedRow + 1) < count   ? [_tracks objectAtIndex:(lastSelectedRow  + 1)] : nil;
+    Track *previousTrack = firstRow      > 0       ? [_tracks objectAtIndex:(firstRow - 1)] : nil;
+    Track *nextTrack     = (lastRow + 1) < count   ? [_tracks objectAtIndex:(lastRow  + 1)] : nil;
     
     BOOL isPreviousPlayed = !previousTrack || ([previousTrack trackStatus] == TrackStatusPlayed);
     BOOL isNextPlayed     =                    [nextTrack     trackStatus] == TrackStatusPlayed;
 
     return (isPreviousPlayed != isNextPlayed);
+}
+
+
+- (void) _markRowIndexes:(NSIndexSet *)rows asStatus:(TrackStatus)status
+{
+    for (Track *track in [_tracks objectsAtIndexes:rows]) {
+        [track setTrackStatus:status];
+    }
+    
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        [context setDuration:0];
+
+        [[self tableView] beginUpdates];
+        [[self tableView] noteHeightOfRowsWithIndexesChanged:rows];
+        [[self tableView] endUpdates];
+    } completionHandler:nil];
+}
+
+
+- (BOOL) _validateToggleMarkAsPlayedWithMenuItem:(NSMenuItem *)menuItem
+{
+    [menuItem setState:[self _controlStateForToggleMarkAsPlayed]];
+
+    return [self _canMarkRowIndexes:[[self tableView] selectedRowIndexes]];
+}
+
+
+- (BOOL) canMarkTracks:(NSArray<Track *> *)tracks asPlayed:(BOOL)played
+{
+    NSIndexSet *rows = [self _indexesOfTracks:tracks];
+    if (![rows count] || ![self _canMarkRowIndexes:rows]) return NO;
+
+    // The menu item marks a selection as played unless all of it already is, and as
+    // unplayed only then. Asking for the other of the two would change nothing.
+    BOOL allPlayed = YES;
+
+    for (Track *track in tracks) {
+        if ([track trackStatus] != TrackStatusPlayed) allPlayed = NO;
+    }
+
+    return played ? !allPlayed : allPlayed;
+}
+
+
+- (BOOL) markTracks:(NSArray<Track *> *)tracks asPlayed:(BOOL)played
+{
+    if (![self canMarkTracks:tracks asPlayed:played]) return NO;
+
+    EmbraceLog(@"TracksController", @"Marking %ld tracks as %@ without a selection", (long)[tracks count], played ? @"played" : @"unplayed");
+
+    [self _markRowIndexes:[self _indexesOfTracks:tracks] asStatus:(played ? TrackStatusPlayed : TrackStatusQueued)];
+
+    return YES;
 }
 
 
@@ -1197,17 +1332,7 @@ static void sCollectM3UPlaylistURL(NSURL *inURL, NSMutableArray *results, NSInte
         newTrackStatus = TrackStatusQueued;
     }
 
-    for (Track *track in [self selectedTracks]) {
-        [track setTrackStatus:newTrackStatus];
-    }
-    
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        [context setDuration:0];
-
-        [[self tableView] beginUpdates];
-        [[self tableView] noteHeightOfRowsWithIndexesChanged:[[self tableView] selectedRowIndexes]];
-        [[self tableView] endUpdates];
-    } completionHandler:nil];
+    [self _markRowIndexes:[[self tableView] selectedRowIndexes] asStatus:newTrackStatus];
 }
 
 

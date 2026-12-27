@@ -147,6 +147,13 @@
 		55F7ABEB18B04EB0006B6FBB /* DebugWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = 55F7ABEA18B04EB0006B6FBB /* DebugWindow.xib */; };
 		55F7ABF518B1A18C006B6FBB /* HugLimiter.m in Sources */ = {isa = PBXBuildFile; fileRef = 55F7ABF418B1A18C006B6FBB /* HugLimiter.m */; settings = {COMPILER_FLAGS = "-Ofast"; }; };
 		55F7ABFA18B21C31006B6FBB /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 55F7ABF718B21C31006B6FBB /* Localizable.strings */; };
+		E9EE5C5DB800F27D6271F160 /* RemoteHTTPServer.m in Sources */ = {isa = PBXBuildFile; fileRef = CA1A137FA3581789EB0A0EFA /* RemoteHTTPServer.m */; };
+		CD9CFBB881E4E8FDB0FAFEAD /* RemoteControl.m in Sources */ = {isa = PBXBuildFile; fileRef = 095D0AD5CAB3E1CA61B2BBD8 /* RemoteControl.m */; };
+		A21F9D6B57A92509A7662215 /* RemoteEqualizer.m in Sources */ = {isa = PBXBuildFile; fileRef = 41D31F249D35180AC5B9A2CB /* RemoteEqualizer.m */; };
+		07482F5950153263ED62E11C /* RemoteManager.m in Sources */ = {isa = PBXBuildFile; fileRef = F4E0ADB3479C4BBE30B4BE0E /* RemoteManager.m */; };
+		6D107AB0CEFEA84C82A46489 /* RemoteWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 33F4FC5A6836659880FA884E /* RemoteWindowController.m */; };
+		EC3CFEE327CB137BF4A8EBB8 /* Remote.html in Resources */ = {isa = PBXBuildFile; fileRef = 23DBC6E278426F61A3CDE31E /* Remote.html */; };
+		38A0DD992663FD72A47A2AD3 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1A4CD8910891B96DD605CED3 /* Network.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -448,6 +455,19 @@
 		55F7ABF318B1A18C006B6FBB /* HugLimiter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = HugLimiter.h; path = Source/HugLimiter.h; sourceTree = "<group>"; };
 		55F7ABF418B1A18C006B6FBB /* HugLimiter.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = HugLimiter.m; path = Source/HugLimiter.m; sourceTree = "<group>"; };
 		55F7ABF818B21C31006B6FBB /* en */ = {isa = PBXFileReference; fileEncoding = 10; lastKnownFileType = text.plist.strings; name = en; path = Resources/en.lproj/Localizable.strings; sourceTree = SOURCE_ROOT; };
+		F4B2F2C8498266E91C3211BC /* RemoteHTTPServer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RemoteHTTPServer.h; path = Source/RemoteHTTPServer.h; sourceTree = "<group>"; };
+		CA1A137FA3581789EB0A0EFA /* RemoteHTTPServer.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = RemoteHTTPServer.m; path = Source/RemoteHTTPServer.m; sourceTree = "<group>"; };
+		F8A1FB4AD0E1D539CD808062 /* RemoteControl.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RemoteControl.h; path = Source/RemoteControl.h; sourceTree = "<group>"; };
+		095D0AD5CAB3E1CA61B2BBD8 /* RemoteControl.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = RemoteControl.m; path = Source/RemoteControl.m; sourceTree = "<group>"; };
+		C141A3B9EE05192B870764FE /* RemoteEqualizer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RemoteEqualizer.h; path = Source/RemoteEqualizer.h; sourceTree = "<group>"; };
+		41D31F249D35180AC5B9A2CB /* RemoteEqualizer.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = RemoteEqualizer.m; path = Source/RemoteEqualizer.m; sourceTree = "<group>"; };
+		9C500B12137FF79CD5EC6D4F /* RemoteManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RemoteManager.h; path = Source/RemoteManager.h; sourceTree = "<group>"; };
+		F4E0ADB3479C4BBE30B4BE0E /* RemoteManager.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = RemoteManager.m; path = Source/RemoteManager.m; sourceTree = "<group>"; };
+		9310AD266FBD279E306580A0 /* RemoteWindowController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = RemoteWindowController.h; path = Source/RemoteWindowController.h; sourceTree = "<group>"; };
+		33F4FC5A6836659880FA884E /* RemoteWindowController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = RemoteWindowController.m; path = Source/RemoteWindowController.m; sourceTree = "<group>"; };
+		23DBC6E278426F61A3CDE31E /* Remote.html */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.html; name = Remote.html; path = Resources/Remote.html; sourceTree = SOURCE_ROOT; };
+		100C26398C0F02176BB05538 /* EmbedRemoteArt.py */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.script.python; name = EmbedRemoteArt.py; path = Build/EmbedRemoteArt.py; sourceTree = "<group>"; };
+		1A4CD8910891B96DD605CED3 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -478,6 +498,7 @@
 			files = (
 				55779D6020CA0ADA00DB660F /* iTunesLibrary.framework in Frameworks */,
 				550C63C11FE270E4007841BC /* SystemConfiguration.framework in Frameworks */,
+				38A0DD992663FD72A47A2AD3 /* Network.framework in Frameworks */,
 				5514B67F1CE0147C00F238B7 /* AVFoundation.framework in Frameworks */,
 				553E44E218C5D23400E8D7B9 /* IOKit.framework in Frameworks */,
 				55A0B16D188F6FD700866F04 /* Accelerate.framework in Frameworks */,
@@ -661,6 +682,7 @@
 				55BC0B1C1878D7FA00D84481 /* Model */,
 				55CF2797187A3DD50042C92A /* Music.app */,
 				55CF849218BF4EF400EF33F7 /* Scripting */,
+				954E65BCA395E6B5A89FD547 /* Remote */,
 				551CE71421B3A3F100D422E4 /* Hug */,
 				55F3B7CF18779B2200E8FEC8 /* Player */,
 				55BC0B1E1878D8B700D84481 /* View */,
@@ -688,6 +710,7 @@
 			children = (
 				55779D5F20CA0ADA00DB660F /* iTunesLibrary.framework */,
 				550C63C01FE270E3007841BC /* SystemConfiguration.framework */,
+				1A4CD8910891B96DD605CED3 /* Network.framework */,
 				55169D491F95A6FE003779FA /* iTunesManager.h */,
 				5549FCA51F8AF767009006D2 /* CoreServices.framework */,
 				553E44E118C5D23400E8D7B9 /* IOKit.framework */,
@@ -911,6 +934,25 @@
 			name = Music.app;
 			sourceTree = "<group>";
 		};
+		954E65BCA395E6B5A89FD547 /* Remote */ = {
+			isa = PBXGroup;
+			children = (
+				F4B2F2C8498266E91C3211BC /* RemoteHTTPServer.h */,
+				CA1A137FA3581789EB0A0EFA /* RemoteHTTPServer.m */,
+				F8A1FB4AD0E1D539CD808062 /* RemoteControl.h */,
+				095D0AD5CAB3E1CA61B2BBD8 /* RemoteControl.m */,
+				C141A3B9EE05192B870764FE /* RemoteEqualizer.h */,
+				41D31F249D35180AC5B9A2CB /* RemoteEqualizer.m */,
+				9C500B12137FF79CD5EC6D4F /* RemoteManager.h */,
+				F4E0ADB3479C4BBE30B4BE0E /* RemoteManager.m */,
+				9310AD266FBD279E306580A0 /* RemoteWindowController.h */,
+				33F4FC5A6836659880FA884E /* RemoteWindowController.m */,
+				23DBC6E278426F61A3CDE31E /* Remote.html */,
+				100C26398C0F02176BB05538 /* EmbedRemoteArt.py */,
+			);
+			name = Remote;
+			sourceTree = "<group>";
+		};
 		55CF849218BF4EF400EF33F7 /* Scripting */ = {
 			isa = PBXGroup;
 			children = (
@@ -1120,6 +1162,7 @@
 				55A0B1761890A81900866F04 /* test_e.m4a in Resources */,
 				5517B470233B3F6C00FB45A4 /* Archive.sh in Resources */,
 				55CF848E18BF27AC00EF33F7 /* Embrace.sdef in Resources */,
+				EC3CFEE327CB137BF4A8EBB8 /* Remote.html in Resources */,
 				556B496420CF772D00A4E83E /* Assets.xcassets in Resources */,
 				55C82A9E1B57423F0067DEBC /* AUBandpass.aupreset in Resources */,
 			);
@@ -1192,6 +1235,11 @@
 				550C63BB1FE26F12007841BC /* Telemetry.m in Sources */,
 				55717BF5187EA65400213213 /* SetlistButton.m in Sources */,
 				55B8587C1FB93ED20095D496 /* ScriptsManager.m in Sources */,
+				E9EE5C5DB800F27D6271F160 /* RemoteHTTPServer.m in Sources */,
+				CD9CFBB881E4E8FDB0FAFEAD /* RemoteControl.m in Sources */,
+				A21F9D6B57A92509A7662215 /* RemoteEqualizer.m in Sources */,
+				07482F5950153263ED62E11C /* RemoteManager.m in Sources */,
+				6D107AB0CEFEA84C82A46489 /* RemoteWindowController.m in Sources */,
 				555953FA21BBCEB20032EE54 /* HugError.m in Sources */,
 				55CF849118BF459600EF33F7 /* Scripting.m in Sources */,
 				55717BF8187EAB8C00213213 /* SetlistSlider.m in Sources */,

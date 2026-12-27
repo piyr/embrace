@@ -28,6 +28,8 @@ static NSString * const sStereoBalanceKey = @"stereo-balance";
 
 static double sMaxVolume = 1.0 - (2.0 / 32767.0);
 
+const NSTimeInterval PlayerFadeDuration = 5.0;
+
 // A sample rate change we asked for is given this long to show up on the device before it
 // is reported as a failure and asked for again.
 static const NSTimeInterval sOutputRateChangeTimeout = 5.0;
@@ -1189,7 +1191,7 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
 
     _volumeBeforeFade = [self volume];
     
-    NSTimeInterval fadeDuration = 5.0;
+    NSTimeInterval fadeDuration = PlayerFadeDuration;
     if (_timeRemaining < fadeDuration) {
         fadeDuration = _timeRemaining;
     }
@@ -1225,6 +1227,13 @@ static OSStatus sHandleAudioDevicePropertyChanged(AudioObjectID inObjectID, UInt
         double newVolume = _volumeBeforeFade * curve;
         [self setVolume:newVolume];
     }
+}
+
+
+- (NSDate *) fadeEndDate
+{
+    NSDictionary *userInfo = [_fadeTimer userInfo];
+    return [userInfo[@"start"] dateByAddingTimeInterval:[userInfo[@"duration"] doubleValue]];
 }
 
 

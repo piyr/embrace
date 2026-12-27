@@ -51,6 +51,17 @@
 @end
 
 
+// "Henry Mancini & His Orchestra And Chorus" starts with "Henry Mancini". "VAN MORRISON" does not
+// start with "VA".
+static BOOL sStartsWithName(NSString *string, NSString *name)
+{
+    if (![name length] || ![string hasPrefix:name]) return NO;
+    if ([string length] == [name length]) return YES;
+
+    return ![[NSCharacterSet alphanumericCharacterSet] characterIsMember:[string characterAtIndex:[name length]]];
+}
+
+
 @implementation TrackTableCellView {
     NSArray        *_observedKeyPaths;
     id              _observedObject;
@@ -768,12 +779,23 @@
 }
 
 
-- (void) _updateFieldStrings
++ (void) getLineTwoLeft: (NSString **) outLineTwoLeft
+           lineTwoRight: (NSString **) outLineTwoRight
+          lineThreeLeft: (NSString **) outLineThreeLeft
+         lineThreeRight: (NSString **) outLineThreeRight
+               forTrack: (Track *) track
+                compact: (BOOL) compact
 {
     Preferences *preferences = [Preferences sharedInstance];
 
-    Track *track = [self track];
-    if (!track) return;
+    // Looked up once. A lookup in the strings table for each of four lines of each track
+    // was most of what it cost the phone remote to read the set list.
+    static NSString *sJoiner = nil;
+    static dispatch_once_t sOnceToken;
+
+    dispatch_once(&sOnceToken, ^{
+        sJoiner = NSLocalizedString(@" \\U2013 ", nil);
+    });
 
     NSInteger numberOfLines = [preferences numberOfLayoutLines];
 
@@ -798,6 +820,33 @@
         return result;
     };
 
+    NSString *albumArtist = [track albumArtist];
+    NSString *artist      = [track artist];
+    NSString *genre       = [track genre];
+
+    if (compact) {
+        BOOL isCortina = [genre length] && ([genre caseInsensitiveCompare:@"Cortina"] == NSOrderedSame);
+        BOOL showsBoth = [preferences showsAlbumArtist] && [preferences showsArtist];
+
+        // One who is both is named once. "Osvaldo Fresedo" and "Emilio Fresedo" are two.
+        BOOL isOne = sStartsWithName(artist, albumArtist) || sStartsWithName(albumArtist, artist);
+
+        if (!isCortina) {
+            NSString *lastNames = GetLastNames(artist);
+            albumArtist = GetLastNames(albumArtist);
+
+            if (!showsBoth || ![lastNames isEqualToString:albumArtist]) {
+                artist = lastNames;
+            } else if (isOne) {
+                artist = nil;
+            }
+
+        } else if (showsBoth && isOne) {
+            if ([artist length] < [albumArtist length]) albumArtist = artist;
+            artist = nil;
+        }
+    }
+
     NSString *(^collectAttributes)(NSArray *) = ^(NSArray *attributes) {
         NSMutableArray *strings = [NSMutableArray array];
 
@@ -806,10 +855,10 @@
             NSString *string = nil;
 
             if (attribute == TrackViewAttributeAlbumArtist) {
-                string = [track albumArtist];
+                string = albumArtist;
 
             } else if (attribute == TrackViewAttributeArtist) {
-                string = [track artist];
+                string = artist;
 
             } else if (attribute == TrackViewAttributeBeatsPerMinute) {
                 NSInteger bpm = [track beatsPerMinute];
@@ -823,7 +872,7 @@
                 if (energyLevel) string = [NSNumberFormatter localizedStringFromNumber:@(energyLevel) numberStyle:NSNumberFormatterDecimalStyle];
         
             } else if (attribute == TrackViewAttributeGenre) {
-                string = [track genre];
+                string = genre;
 
             } else if (attribute == TrackViewAttributeGrouping) {
                 string = [track grouping];
@@ -849,8 +898,7 @@
             if (string) [strings addObject:string];
         }
 
-        NSString *joiner = NSLocalizedString(@" \\U2013 ", nil);
-        return [strings componentsJoinedByString:joiner];
+        return [strings componentsJoinedByString:sJoiner];
     };
 
     if ([preferences showsAlbumArtist]) {
@@ -906,10 +954,57 @@
     }
 
   
-    [[self lineTwoLeftField]    setStringValue:collectAttributes(a_2L)];
-    [[self lineTwoRightField]   setStringValue:collectAttributes(a_2R)];
-    [[self lineThreeLeftField]  setStringValue:collectAttributes(a_3L)];
-    [[self lineThreeRightField] setStringValue:collectAttributes(a_3R)];
+
+    if (outLineTwoLeft)    *outLineTwoLeft    = collectAttributes(a_2L);
+    if (outLineTwoRight)   *outLineTwoRight   = collectAttributes(a_2R);
+    if (outLineThreeLeft)  *outLineThreeLeft  = collectAttributes(a_3L);
+    if (outLineThreeRight) *outLineThreeRight = collectAttributes(a_3R);
+}
+
+
++ (NSString *) durationStringForTrack:(Track *)track
+{
+    NSString *durationString = GetStringForTime(round([track playDuration]));
+    if (!durationString) durationString = @"";
+
+    // The playing track shows the rate it is actually running at, which the live +/- controls
+    // can have moved off the track's own setting. Everything else shows what it will start at.
+    //
+    Player *player = [Player sharedInstance];
+
+    NSString *rateStr = ([player currentTrack] == track && [player isPlaying]) ?
+        [player playbackRateString] :
+        GetStringForPlaybackRate([track playbackRate]);
+
+    if ([rateStr length] > 0) {
+        durationString = [durationString stringByAppendingFormat:@" (%@)", rateStr];
+    }
+
+    return durationString;
+}
+
+
+- (void) _updateFieldStrings
+{
+    Track *track = [self track];
+    if (!track) return;
+
+    NSString *lineTwoLeft    = nil;
+    NSString *lineTwoRight   = nil;
+    NSString *lineThreeLeft  = nil;
+    NSString *lineThreeRight = nil;
+
+    [TrackTableCellView getLineTwoLeft: &lineTwoLeft
+                          lineTwoRight: &lineTwoRight
+                         lineThreeLeft: &lineThreeLeft
+                        lineThreeRight: &lineThreeRight
+                              forTrack: track
+                               compact: NO];
+
+    [[self lineTwoLeftField]    setStringValue:lineTwoLeft];
+    [[self lineTwoRightField]   setStringValue:lineTwoRight];
+    [[self lineThreeLeftField]  setStringValue:lineThreeLeft];
+    [[self lineThreeRightField] setStringValue:lineThreeRight];
 
     NSString *timeString = @"";
     NSString *timeStringFormat;
@@ -936,24 +1031,8 @@
     NSString *titleString = [track title];
     if (!titleString) titleString = @"";
     [[self titleField] setStringValue:titleString];
-    
-    NSString *durationString = GetStringForTime(round([track playDuration]));
-    if (!durationString) durationString = @"";
 
-    // The playing track shows the rate it is actually running at, which the live +/- controls
-    // can have moved off the track's own setting. Everything else shows what it will start at.
-    //
-    Player *player = [Player sharedInstance];
-
-    NSString *rateStr = ([player currentTrack] == track && [player isPlaying]) ?
-        [player playbackRateString] :
-        GetStringForPlaybackRate([track playbackRate]);
-
-    if ([rateStr length] > 0) {
-        durationString = [durationString stringByAppendingFormat:@" (%@)", rateStr];
-    }
-
-    [[self durationField] setStringValue:durationString];
+    [[self durationField] setStringValue:[TrackTableCellView durationStringForTrack:track]];
 }
 
 

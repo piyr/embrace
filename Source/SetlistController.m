@@ -1077,6 +1077,51 @@ static NSInteger sAutoGapMaximum = 16;
 
 #pragma mark - IBActions
 
+// What the Play button does when it shows Play, for a caller that is not the button.
+- (BOOL) startPlayback
+{
+    EmbraceLogMethod();
+
+    if ([self preferredPlaybackAction] != PlaybackActionPlay) return NO;
+    if (![self isPreferredPlaybackActionEnabled])             return NO;
+
+    [self _cancelCortinaTimers];
+    _isAutoFadingCortina = NO;
+
+    return [[Player sharedInstance] play];
+}
+
+
+// What the second click on Stop does. The cortina timers are cancelled first, as a click
+// cancels them: left armed, one of them could fire during the fade and bring the music back
+// ten seconds after it had been stopped.
+- (BOOL) stopPlaybackWithFade
+{
+    EmbraceLogMethod();
+
+    if (![[Player sharedInstance] isPlaying]) return NO;
+
+    [self _cancelCortinaTimers];
+    _isAutoFadingCortina = NO;
+
+    if (_confirmStop) [self _clearConfirmStop];
+
+    [[Player sharedInstance] fadeStop];
+    [_volumeTooLowFloater hide];
+
+    return YES;
+}
+
+
+- (NSDate *) fadeEndDate
+{
+    NSDate *fadeEndDate = [[Player sharedInstance] fadeEndDate];
+    if (fadeEndDate) return fadeEndDate;
+
+    return [[_cortinaStopTimer fireDate] dateByAddingTimeInterval:PlayerFadeDuration];
+}
+
+
 - (IBAction) performPreferredPlaybackAction:(id)sender
 {
     EmbraceLogMethod();
@@ -1324,6 +1369,21 @@ static NSInteger sAutoGapMaximum = 16;
     EmbraceLogMethod();
     [[self tracksController] toggleMarkAsPlayed:self];
     [self _updatePlayButton];
+}
+
+
+// Marking tracks is no change to the list, and announces nothing. So the times and the Play
+// button are brought up to date here: there may be something to play again, or nothing any more.
+- (BOOL) markTracks:(NSArray<Track *> *)tracks asPlayed:(BOOL)played
+{
+    EmbraceLogMethod();
+
+    if (![[self tracksController] markTracks:tracks asPlayed:played]) return NO;
+
+    [self _calculateStartAndEndTimes];
+    [self _updatePlayButton];
+
+    return YES;
 }
 
 

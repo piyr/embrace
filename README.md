@@ -18,6 +18,7 @@ only what is different.
 | Auto gap | Counts the outgoing track's trailing silence toward the gap | Trims trailing silence and measures the gap from the next track alone |
 | Playlists | Drag and drop | Also openable from other apps, with a directive that sets a track's speed |
 | Scripting | `metadata available`, `current track changed` | Adds a `setlist changed` event and a `bypasses effects` track property |
+| Remote control | None | A page for a phone on the same network: the set list, volume, speed and the gains and frequencies of Equalize 2 in small guarded steps, and Play, Stop, bypassing the EQ, and moving or marking tracks, each asked about first |
 | Track list | Labels on the right edge | Solarized labels on the left edge, album artist first, speed in the duration column |
 | Metadata | FLAC tags via AudioToolbox only | AVFoundation too; album artist, year and BPM read from FLAC |
 | Output device | Set up the moment it appears; a failed start still shows the track as playing | Left to settle, test-started on arrival; a failed start stops playback and offers a relaunch |
@@ -86,6 +87,71 @@ app, and handed over as an M3U playlist.
 - [`Scripts/add_tracks.applescript`](Scripts/add_tracks.applescript) is a command-line helper that
   appends audio files or M3U playlists to the current setlist through AppleEvents.
 
+## Phone remote
+
+CloseEmbrace can serve a page that shows the set list on a phone and lets it work the controls
+a DJ reaches for during a set. Nothing is installed on the phone: it opens a link.
+
+- It is off until switched on in **CloseEmbrace > Phone Remote…** (⌘L), which shows a QR code for
+  the phone to scan. The phone has to be on the same network as the Mac. Where a venue's Wi-Fi
+  keeps devices apart, joining the Mac to the phone's own hotspot works. The link carries a
+  key, and **New Link…** replaces it. The connection is not encrypted, so it is for a network you
+  trust.
+- The page shows the set list in the Mac's light or dark appearance, in type large enough to read
+  at arm's length. A track has the lines it has on the Mac, except that orchestra and singer go by
+  their last names, and one who is both is named once. (Groups, and the artists of cortinas, keep
+  their names whole.) Tapping a track shows when it ends or was played.
+- The track that is playing shows how much of it is left. Its length moves to the line below, where
+  the others have their genre, unless the list shows one line per track. A cortina that is going to
+  be faded out has left what remains until then.
+- Above the list are Play or Stop, the volume in percent of the Mac's slider, and **?**, which
+  explains the page in a few lines.
+- What it can do is in a menu that floats over the bottom of the page. A tap on the lower part of
+  the page, or on the volume, brings it, and it goes away again at a tap or a scroll in the list, or
+  when it is left alone.
+- It can change nothing until it is unlocked by holding the lock in that menu, and it locks itself
+  again after 20 seconds without a tap or when the page is put away.
+- **Small steps happen at a tap.** Unlocked, the menu has **Volume**, which moves 2% a tap, as far
+  as there is, and **Speed**, 0.5% a tap, only while a track is playing and at most 1.5% from where
+  the unlock found it. A button that can go no further is grey. A phone does not lower the volume
+  below 10%.
+- **The equalizer.** With Acon Digital Equalize 2 among the effects, **Equalizer** in the menu
+  shows its bands in place of the set list: each one in use, with its kind of filter, frequency,
+  gain, width and slope as the plug-in gives them. A tap moves a gain by half a decibel or a
+  frequency by a sixth of an octave, at most 3 dB or an octave in one unlock, and never past
+  12 dB either way or outside 20 Hz to 20 kHz. **Bypass** switches the bands off, once it has
+  asked, and **Switch on** brings back the ones it switched off. The plug-in glides from one
+  setting to the next, so none of this clicks while a track plays, as long as no band is set to
+  Mid or Side. Kind of filter, width and slope are changed on the Mac, as are other equalizers.
+  What a phone changes stays: like a change made in the plug-in's own window it is saved with the
+  effects when CloseEmbrace quits, a bypass included.
+- **Anything bigger is asked about first.** The page says what it would do and waits for a yes,
+  and the question lapses if the Mac moves on in the meantime:
+  - *Stop and Play.* The button at the top left does what the Mac's Play button does. Stop fades
+    out over five seconds, as the second click on the Mac's Stop does. Play starts the track the
+    Mac would start.
+  - *Moving tracks.* Hold a track to select it, tap the tracks next to it to select more, then
+    hold and drag them to their new place. The rules are the Mac's own for a drag in the list:
+    a track that has played or is playing stays put, and nothing goes ahead of it.
+  - *Marking tracks as played or not played.* Select them the same way and use the button
+    that appears. As with Mark as Played on the Mac, this works only while nothing is playing
+    and only where the played tracks meet the ones still to come. Marking the track that was
+    just stopped as not played is how to start it again.
+- **Undo** takes back the last move or mark made from a phone, and pressed again the one before it.
+  The order and the marks are then exactly as they were. The volume, the speed and the equalizer
+  have none: a step the other way takes a step back, to where it started. Play and Stop are not
+  undone, and nothing is once the remote has been switched off or CloseEmbrace has quit.
+- The Mac wins. A change made on the Mac, in the plug-in's own window included, or a new track
+  for the speed is what the phone measures from afterwards. A change to the list can be undone only
+  while the list is still as that change left it: rearranging or marking tracks on the Mac ends
+  that, and so does the start of a track the change involved. Adding and removing tracks cannot be
+  done from a phone.
+- Every change is logged with a `[Remote]` tag.
+- The server stays off the audio path. Requests are answered from a snapshot on a low-priority
+  queue; only a change reaches the main thread, where it calls what the Mac's own controls
+  call, and one the main thread cannot get to within 1.5 seconds is dropped rather than applied
+  late.
+
 ## AppleScript
 
 - New `setlist changed` event, sent when tracks are reordered or removed. Additions do not send
@@ -107,6 +173,8 @@ app, and handed over as an M3U playlist.
 - The duration shows the speed offset when it is not normal.
 - A cancel button appears on a cortina while its auto-fade timer is armed.
 - Row icons are created once and shown or hidden, instead of being rebuilt while scrolling.
+- Dropping several tracks between one another no longer doubles one of them and loses another. (It
+  does upstream, when the tracks dragged are not next to each other.)
 
 ## Metadata
 

@@ -53,6 +53,10 @@ extern NSString *GetOpenKeyNotationStringForTonality(Tonality tonality);
 
 extern NSString *GetSimplifiedString(NSString *string);
 
+// "Di Sarli" for "Carlos Di Sarli", "Rufino y Podestá" for "Roberto Rufino y Alberto Podestá". What
+// does not look like the name of a person stays as it is: "Instrumental", "Orquesta Típica Víctor".
+extern NSString *GetLastNames(NSString *credit);
+
 extern CGImageRef CreateImage(CGSize size, BOOL opaque, CGFloat scale, void (^callback)(CGContextRef));
 
 extern AppDelegate *GetAppDelegate(void);
